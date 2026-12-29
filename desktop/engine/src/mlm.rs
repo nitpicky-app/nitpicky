@@ -586,7 +586,7 @@ impl Mlm {
         let k = ADOPTED;
         let w = t.slice(s, e);
         let cls = if found(&LOWER, &w) && spell.known(&w) { Class::Real } else if found(&LOWER, &w) { Class::Unknown } else { return None };
-        if w.chars().count() < 2.max(k.min_len) || t.skipped(&self.data.skip, s, e) || spell.term(&w) || spell.irregular(&w) {
+        if w.chars().count() < 2.max(k.min_len) || t.skipped(&self.data.skip, s, e) || t.sw.chat_words && spell.is_chat(&w.to_lowercase()) || spell.term(&w) || spell.irregular(&w) {
             return None;
         }
         if k.acronym > 0 && w.chars().count() <= k.acronym && !w.contains(['a', 'e', 'i', 'o', 'u', 'y']) {
@@ -791,6 +791,15 @@ impl Mlm {
     #[allow(clippy::too_many_arguments)]
     fn run_unit(&self, spell: &Spell, text: &str, words: &[(usize, usize)], gaps: &[Gap], inserts: bool, left: usize,
                 keep: &mut dyn FnMut(&str, usize) -> Result<f64, String>) -> Result<Unit, String> {
+        // The first word of a text has no space before it, and in lowercase its pieces are those of a word's middle ("hope": "h", "ope"): read it after a space
+        if text.starts_with(|c: char| c.is_lowercase()) {
+            let on = |&(a, b): &(usize, usize)| (a + 1, b + 1);
+            let (w, g): (Vec<_>, Vec<_>) = (words.iter().map(on).collect(), gaps.iter().map(|(l, r)| (on(l), on(r))).collect());
+            let mut unit = self.run_unit(spell, &format!(" {text}"), &w, &g, inserts, left, &mut |t, at| keep(&t[1..], at - 1))?;
+            unit.reads.iter_mut().for_each(|i| (i.s, i.e) = (i.s - 1, i.e - 1));
+            unit.ins.iter_mut().for_each(|i| i.pos -= 1);
+            return Ok(unit);
+        }
         let k = ADOPTED;
         let fixed = PIECE_WORK * self.bpe.encode_text(text).ids.len();
         if fixed > left {

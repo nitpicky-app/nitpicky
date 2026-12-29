@@ -55,6 +55,16 @@ const NO_LARGE: &str = "thorough mode needs the large model: no large/model.onnx
 const FLAG_MIN: f64 = 0.6; // the run-on fixer's quiet flag, as grammar-engine.js creates it
 // easy_merge.merge's flag 10 (SPELL_FIRST "nonword"): a clitic alone is no word, so "dotn" -> "n't" is a model edit that isn't one
 const CLITICS: [&str; 7] = ["n't", "'s", "'re", "'ve", "'ll", "'d", "'m"];
+// Verbs that agree with their subject, the subjects that take the plural one, and "Where you going": `correct`'s misread()
+/// Words whose "to" takes an -ing form ("I look forward to seeing you").
+const TO_ING: [&str; 26] = ["forward", "used", "close", "closer", "committed", "dedicated", "addicted", "opposed", "accustomed", "devoted", "objected", "object", "admitted", "resorted",
+    "accustom", "similar", "contribute", "contributes", "contributed", "contributing", "closest", "addition", "lead", "leads", "leading", "prior"];
+const AGREES: [&str; 10] = ["am", "is", "are", "was", "were", "has", "have", "do", "does", "don't"];
+const PLURAL_SUBJECTS: [&str; 4] = ["i", "you", "we", "they"];
+static ASKS_WHERE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^ (?:you|they|we) [a-z]+ing\b"));
+const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/// a month and its day: "febuary 3rd"
+static DAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ \S+ (?:the )?[0-9]{1,2}(?:st|nd|rd|th)?\b").expect("constant pattern"));
 
 /// Light's wide easy gate (with the retrained easy tagger): the easy model may also add a case-only change of one word and a
 /// real-word swap (one dictionary word for another, 3+ letters, 1-2 letters apart). On only for a folder whose config.json says "easy_wide": true
@@ -462,6 +472,34 @@ fn voice_held(bases: &HashMap<String, HashSet<String>>, sentence: &str, e: &Edit
     quoted || DIALECT.is_match(&sentence.to_ascii_lowercase()).unwrap_or(false)
 }
 
+/// A sentence of a text with no capitals as the taggers read it: a capital first, "I", a full stop. A tagger makes one edit a word at a time, and spent it on the
+/// capital ("its raining" -> "Its raining"). Every character keeps its place.
+fn dressed(sentence: &str) -> String {
+    static I: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?<![\w'’@#/.-])i(?![\w@#/.-])").unwrap());
+    let text = crate::heads::upper_first(&I.replace_all(sentence, "I"));
+    if text.ends_with(char::is_alphanumeric) { text + "." } else { text }
+}
+
+/// The edits a `dressed` sentence got, on the writer's own `len` characters: in small letters, none on the added full stop.
+fn undressed(len: usize, edits: Vec<Edit>) -> Vec<Edit> {
+    edits.into_iter().filter(|e| e.start < len).map(|e| {
+        let new = e.replacement.to_lowercase();
+        let cut = e.end > len;
+        Edit { start: e.start, end: e.end.min(len), replacement: if cut { new.trim_end_matches(['.', '!', '?']).to_string() } else { new } }
+    }).collect()
+}
+
+/// "he is lisening" -> "he listening" took a word the sentence needs: after a pronoun, only the -ing word changes.
+fn keeps_be(src: &[char], e: Edit) -> Edit {
+    let old = slice(src, e.start, e.end);
+    let before = slice(src, 0, e.start).to_lowercase();
+    match old.split_once(' ') {
+        Some((be, word)) if ["am", "is", "are", "was", "were"].contains(&be) && !word.contains(' ') && !e.replacement.contains(' ') && e.replacement.ends_with("ing")
+            && before.split_ascii_whitespace().last().is_some_and(|w| ["i", "he", "she", "it", "we", "you", "they"].contains(&w)) => Edit { start: e.start + be.len() + 1, ..e },
+        _ => e,
+    }
+}
+
 /// The text with each flag's mark at its offset; a new sentence after a full stop or question mark starts with a capital.
 fn with_flags(text: &str, flags: &[crate::runons::Flag]) -> String {
     let mut sorted = flags.to_vec();
@@ -481,12 +519,12 @@ fn with_flags(text: &str, flags: &[crate::runons::Flag]) -> String {
 /// keep_rerank reads (grammar-engine.js `keep`): the $KEEP probability at the word starting at `start` in each candidate sentence,
 /// the main tagger reading the ones not read yet in one batch; `asked` remembers them, for the second spelling pass.
 fn keep_reads(tagger: &Mutex<Tagger>, split: &WordSplit, asked: &mut HashMap<(String, usize), f64>, sentences: &[String], start: usize) -> Result<Vec<f64>, String> {
-    Ok(keep_batch(tagger, split, asked, &[(sentences.to_vec(), start)])?.remove(0))
+    Ok(keep_batch(tagger, split, asked, &[(sentences.to_vec(), start)], None)?.remove(0))
 }
 
 /// `keep_reads` for several words at once (grammar-engine.js `keep.batch`): the sentences not read yet, of all the asks, go to the tagger in
 /// ONE batch (a sentence is read once, however many asks hold it); no tagger call when everything was read before.
-fn keep_batch(tagger: &Mutex<Tagger>, split: &WordSplit, asked: &mut HashMap<(String, usize), f64>, asks: &[(Vec<String>, usize)]) -> Result<Vec<Vec<f64>>, String> {
+fn keep_batch(tagger: &Mutex<Tagger>, split: &WordSplit, asked: &mut HashMap<(String, usize), f64>, asks: &[(Vec<String>, usize)], own: Option<&str>) -> Result<Vec<Vec<f64>>, String> {
     let mut todo: Vec<(&String, usize)> = Vec::new();
     for (sentences, start) in asks {
         for s in sentences {
@@ -496,13 +534,19 @@ fn keep_batch(tagger: &Mutex<Tagger>, split: &WordSplit, asked: &mut HashMap<(St
         }
     }
     if !todo.is_empty() {
-        let words: Vec<Vec<crate::heads::Word>> = todo.iter().map(|(s, _)| split.words(s)).collect();
+        let words: Vec<Vec<crate::heads::Word>> = todo.iter().map(|(s, _)| {
+            // a sentence left open is read with its full stop: the one the tagger wants there would count against the last word ("i lost my wallet")
+            if own.is_some() && s.ends_with(char::is_alphanumeric) { split.words(&format!("{s}.")) } else { split.words(s) }
+        }).collect();
         let lists: Vec<Vec<String>> = words.iter().map(|w| std::iter::once("$START".to_string()).chain(w.iter().map(|x| x.0.clone())).collect()).collect();
         let mut tagger = lock(tagger); // one read and its answers, with nobody's pass between
         let got = tagger.labels_of(&lists)?;
         for (n, (s, start)) in todo.iter().enumerate() {
             let at = words[n].iter().position(|w| w.1 <= *start && *start < w.2);
-            let p = at.and_then(|i| got[n].get(i)).and_then(|t| t.as_ref()).and_then(|t| t.iter().find(|(id, _)| *id == tagger.keep_id())).map_or(0.0, |x| x.1);
+            let labels = at.and_then(|i| got[n].get(i)).and_then(|t| t.as_ref());
+            // `own`, the writer's sentence: a word that only wants its capital is the right word there ("gmail") and where it opens a sentence ("hello there!")
+            let capital = own.is_some_and(|own| own == *s) || own.is_some() && crate::spell::opens_sentence(&s.chars().take(*start).collect::<Vec<char>>());
+            let p: f64 = labels.map_or(0.0, |t| t.iter().filter(|(id, _)| *id == tagger.keep_id() || capital && Some(*id) == tagger.capital_id()).map(|x| x.1).sum());
             asked.insert(((*s).clone(), *start), p);
         }
     }
@@ -653,6 +697,7 @@ impl Grammar {
     }
 
     fn load_with(model_dir: &Path, threads: usize, tier: Tier, stage: bool) -> Result<Grammar, String> {
+        std::thread::spawn(rules_new::warm); // beside the model's own loading
         // A large model's own folder inside a grammar folder (DeBERTa-large): the rest is the grammar folder's.
         let (model_dir, large_dir) = match model_dir.parent() {
             Some(up) if up.join("verb-form-vocab.txt").exists() && !model_dir.join("verb-form-vocab.txt").exists() => (up, model_dir.to_path_buf()),
@@ -689,6 +734,7 @@ impl Grammar {
         let inflected = lines.iter().filter(|l| l.contains(":VB_")).filter_map(|l| l.split(':').next()?.split('_').nth(1).map(String::from)).collect();
         let heads = Heads::try_load(model_dir)?;
         let config = read_json(&model_dir.join("config.json"))?;
+        let spell = spell.map(|mut s| { s.reread_known = easy_wide_of(&config); s });
         let label2id = config["label2id"].as_object().map_or(HashMap::new(), |o| {
             o.iter().filter(|(k, _)| k.starts_with("$REPLACE_")).filter_map(|(k, v)| Some((k.clone(), v.as_u64()? as usize))).collect()
         });
@@ -930,9 +976,13 @@ impl Grammar {
         }
         let sw = self.sw;
         let src: Vec<char> = sentence.chars().collect();
-        let one = [sentence.to_string()];
+        // The spelling layer's flags; a text with no capitals is read with them, its edits then made small
+        let flags = self.spell.as_ref().map(|s| s.flags()).unwrap_or_default();
+        let bare = flags.lower_guard && !caps;
+        let one = [if bare { dressed(sentence) } else { sentence.to_string() }];
+        let undress = |list: Vec<Edit>| if bare { undressed(src.len(), list) } else { list };
         // The large model is this Grammar's own; it reads before the shared tagger is locked.
-        let large_edits = if thorough && given.is_none() { Some(self.large()?.correct(&one)?.pop().unwrap_or_default()) } else { None };
+        let large_edits = if thorough && given.is_none() { Some(undress(self.large()?.correct(&one)?.pop().unwrap_or_default())) } else { None };
         // The shared tagger is locked from its first read to the last use of that read's vectors (the heads), so a pass of another
         // Grammar on the same tagger never comes between; every other use below locks for itself.
         let shared = Arc::clone(&self.tagger);
@@ -940,11 +990,11 @@ impl Grammar {
         let edits = match (given, large_edits) {
             (Some(careful), _) => crate::edits::span_edits(sentence, careful).into_iter().map(|e| Edit { start: e.start, end: e.end, replacement: e.replacement }).collect(),
             (None, Some(edits)) => edits,
-            (None, None) => main_tagger.correct(&one)?.pop().unwrap_or_default(),
+            (None, None) => undress(main_tagger.correct(&one)?.pop().unwrap_or_default()),
         };
         // rule "grammar-model": off = the model's own edits are left out (it was still read: the heads and the spelling layer use that read)
         let edits = if sw.grammar_model { edits } else { Vec::new() };
-        let tagger_words = self.split.words(sentence);
+        let tagger_words = self.split.words(&one[0]);
         let tokens: Vec<String> = std::iter::once("$START".to_string()).chain(tagger_words.iter().map(|w| w.0.clone())).collect();
         // Thorough (consolidate.setup("thorough")): the large model only makes the main edits; the heads' vectors, the spelling layer's
         // label probabilities and keep reads are the main tagger's (Standard), as in Python, so it reads the sentence too.
@@ -952,7 +1002,6 @@ impl Grammar {
             main_tagger.labels_of(std::slice::from_ref(&tokens))?;
         }
         // Flag 4: the spelling layer ranks by the main tagger's label probabilities from the pass it just made.
-        let flags = self.spell.as_ref().map(|s| s.flags()).unwrap_or_default();
         let top = if flags.context { main_tagger.labels_for(&tokens) } else { None };
         // Thorough mode's voice guard: its verb-form changes inside quotes or in dialect are offered, not applied.
         let (optional, edits): (Vec<Edit>, Vec<Edit>) = edits.into_iter().partition(|e| thorough && sw.dialect && voice_held(&self.verb_bases, sentence, e));
@@ -978,11 +1027,11 @@ impl Grammar {
         let at = if given.is_none() && (self.sound.is_some() || self.possessive.is_some()) { main_tagger.vectors_for(&tokens) } else { None };
         let vector_at = |pos: usize| at.as_ref().and_then(|v| v.at(pos));
         let cands = match (&at, &self.sound) {
-            (Some(_), Some(sound)) if sw.soundalike => sound.candidates(sentence, &words, &vector_at)?,
+            (Some(_), Some(sound)) if sw.soundalike => sound.candidates(&one[0], &words, &vector_at)?,
             _ => Vec::new(),
         };
         let possessive = match (&at, &self.possessive, &self.spell) {
-            (Some(_), Some(p), Some(spell)) if sw.possessive => p.edits(sentence, &p.candidates(sentence, &words, &vector_at)?, &|w| spell.known(w), &self.inflected),
+            (Some(_), Some(p), Some(spell)) if sw.possessive => p.edits(&one[0], &p.candidates(&one[0], &words, &vector_at)?, &|w| spell.known(w), &self.inflected),
             _ => Vec::new(),
         };
         drop(main_tagger); // the vectors are not used past here
@@ -996,7 +1045,7 @@ impl Grammar {
         // provenance.rs: each kept edit's rule, by its span. A model edit that only passes the quote guard through rule "stray-quote"'s exception is that rule's.
         let mut tags: HashMap<(usize, usize), &'static str> = HashMap::new();
         let stray = |e: &Edit| sw.quote_marks && sw.stray_quote && quote_marks(&slice(&src, e.start, e.end)) != quote_marks(&e.replacement);
-        let spans = as_spans(&edits);
+        let spans = crate::edits::words_apart(&src, as_spans(&edits), &|w| self.spell.as_ref().is_none_or(|s| s.known(w)));
         // The model deleted both copies of a repeated word ("is is" -> ""): it garbled the sentence, so none of its edits is kept
         let garbled = rules.gate_repeat && spans.iter().any(|e| rules_new::drops_pair(sentence, e));
         let mut main: Vec<Edit> = spans
@@ -1004,7 +1053,7 @@ impl Grammar {
             .filter(|_| !garbled)
             .filter(same_quotes)
             .map(|e| {
-                let (e, agreed) = agree_tagged(&src, unglue(&src, e), &cands, agree_case);
+                let (e, agreed) = agree_tagged(&src, unglue(&src, keeps_be(&src, e)), &cands, agree_case);
                 tags.insert((e.start, e.end), if agreed { "soundalike" } else if stray(&e) { "stray-quote" } else { "grammar-model" });
                 e
             })
@@ -1024,8 +1073,8 @@ impl Grammar {
                     let parts: Vec<&str> = e.replacement.split(|c: char| !(c.is_ascii_alphabetic() || c == '\'')).filter(|p| !p.is_empty()).collect();
                     !(if parts.is_empty() { vec!["-"] } else { parts }).into_iter().all(word)
                 };
-                let mut ask = |asks: &[(Vec<String>, usize)]| keep_batch(&self.tagger, &self.split, &mut asked, asks);
-                let firsts = spell.edits_batch(sentence, &[], spell_doc.as_ref(), true, context.as_ref(), if rerank { Some(&mut ask) } else { None })?;
+                let mut ask = |asks: &[(Vec<String>, usize)]| keep_batch(&self.tagger, &self.split, &mut asked, asks, Some(sentence));
+                let firsts = spell.edits_batch(sentence, &[], spell_doc.as_ref(), true, context.as_ref(), if rerank { Some(&mut ask) } else { None }, false)?;
                 let ending = |e: &Edit, f: &Edit| (e.start, e.end) == (f.start, f.end) && spell.own_ending(&slice(&src, e.start, e.end), &e.replacement, &f.replacement);
                 firsts.into_iter().filter(|f| !main.iter().any(|e| over(e, f) && !junk(e) && !ending(e, f))).collect()
             }
@@ -1041,7 +1090,10 @@ impl Grammar {
         let pre = rules_new::keep_model_capital(sentence, pre, &main.iter().chain(first.iter()).cloned().collect::<Vec<Edit>>());
         // The table's fixes, over the models' edits
         let others: Vec<Edit> = main.iter().chain(first.iter()).cloned().collect();
-        let phrases: Vec<(Edit, &'static str)> = rules_new::phrase_edits(&self.rules, sentence, caps, &others).into_iter().filter(|(e, _)| !pre.iter().any(|p| over(p, e))).collect();
+        let phrases = rules_new::phrase_edits(&self.rules, sentence, caps, &others);
+        // "a womans hat" is "a woman's hat", not "a women hat"
+        let pre: Vec<Edit> = pre.into_iter().filter(|p| !(rules_new::in_irregular_table(&slice(&src, p.start, p.end).to_lowercase()) && phrases.iter().any(|(e, _)| over(p, e)))).collect();
+        let phrases: Vec<(Edit, &'static str)> = phrases.into_iter().filter(|(e, _)| !pre.iter().any(|p| over(p, e))).collect();
         tags.extend(phrases.iter().map(|(e, rule)| ((e.start, e.end), *rule)));
         let pre: Vec<Edit> = pre.into_iter().chain(phrases.iter().map(|(e, _)| e.clone())).collect();
         let first: Vec<Edit> = pre.iter().cloned().chain(first.into_iter().filter(|f| !pre.iter().any(|p| over(p, f)))).collect();
@@ -1049,14 +1101,44 @@ impl Grammar {
             if phrases.iter().any(|(e, _)| e == f) {
                 continue; // tagged above
             }
-            let tag = if pre.contains(f) { if slice(&src, f.start, f.end).contains(';') { "semi" } else if rules_new::is_contraction_edit(sentence, f) { "contractions-missing-apostrophe" } else if f.replacement == "off" { "too" } else { "split" } } else if main.iter().any(|e| over(e, f)) { "spell-first" } else { "spelling" };
+            let tag = if pre.contains(f) { if slice(&src, f.start, f.end).contains(';') { "semi" } else if rules_new::is_contraction_edit(sentence, f) { "contractions-missing-apostrophe" } else if rules_new::in_irregular_table(&slice(&src, f.start, f.end).to_lowercase()) { "overreg" } else if f.replacement == "off" { "too" } else { "split" } } else if main.iter().any(|e| over(e, f)) { "spell-first" } else { "spelling" };
             tags.insert((f.start, f.end), tag);
         }
-        let mut kept: Vec<Edit> = first.iter().cloned().chain(main.into_iter().filter(|e| !first.iter().any(|f| over(e, f)) && !rules_new::echoes(sentence, e, &phrases))).collect();
+        // The model read the misspelled word: its "is" for "are" after "Yuo" agrees with nothing once that is "You". And "Where you going?" asks where, not were.
+        let misread = |e: &Edit| {
+            let (old, new) = (slice(&src, e.start, e.end).to_lowercase(), e.replacement.to_lowercase());
+            // "a dentist appointment" is right as it is
+            new.strip_suffix("'s") == Some(old.as_str()) && { let next = slice(&src, e.end, src.len()); let next = next.trim_start(); next.starts_with("ap") && next.contains("ointment") }
+                || !new.is_empty() && old.split(' ').any(|w| crate::spell::slang(w) && !new.contains(w))
+                // "gave me sum money": no "a" before the table's "some"
+                || [" a", " an"].iter().any(|a| new.trim_end() == old.trim_end().to_string() + a) && phrases.iter().any(|(f, _)| f.start == e.start + old.trim_end().chars().count() + 1)
+                // "I not know": the table adds the "do"
+                || [" do", " did"].iter().any(|a| new.trim_end() == old.trim_end().to_string() + a) && phrases.iter().any(|(f, _)| f.start == e.end || f.start == e.end + 1)
+                // "and why did she gave her away": one fix is enough, the table's "give"
+                || old.trim() == "did" && new.trim().is_empty() && phrases.iter().any(|(f, _)| f.start >= e.end && f.start <= e.end + 8)
+                // "be quite please" and "ask a questions", where the table's fix leaves "please" and "a" right
+                || old == "please" && new == "pleased" && phrases.iter().any(|(f, _)| f.end + 1 == e.start)
+                || new.trim().is_empty() && matches!(old.trim(), "a" | "an") && phrases.iter().any(|(f, _)| f.start == e.end || f.start == e.end + 1)
+                // "move it to thrusday": no "too" before a name
+                || old == "to" && new == "too" && self.spell.as_ref().is_some_and(|s| s.name_next(&slice(&src, e.end, src.len())))
+                // "in febuary 1998": "on" is for a day
+                || old == "in" && new == "on" && first.iter().any(|f| f.start == e.end + 1 && MONTHS.contains(&f.replacement.as_str())) && !DAY.is_match(&slice(&src, e.end, src.len())).unwrap_or(false)
+                // "I want to go to spaen": no "a Spain"
+                || [" a", " an", " the"].iter().any(|a| new.trim_end() == old.trim_end().to_string() + a && first.iter().any(|f| f.start == e.start + old.trim_end().chars().count() + 1 && self.spell.as_ref().is_some_and(|s| s.is_name(&f.replacement)) && !(*a == " the" && f.replacement.ends_with('s'))))
+                // "uncomfortable to leave": "leaving" would take the "to" away too; it only follows "looking forward to" and the like
+                || new.ends_with("ing") && !old.ends_with("ing") && { let before = slice(&src, 0, e.start).to_lowercase(); let mut w = before.split_ascii_whitespace().rev(); w.next() == Some("to") && !w.next().is_some_and(|x| TO_ING.contains(&x)) }
+                // "He is lisening": nothing is wrong with "is" once the word after it is "listening"
+                || new.trim().is_empty() && AGREES.contains(&old.trim()) && first.iter().any(|f| f.start >= e.end && f.start <= e.end + 1 && f.replacement.ends_with("ing"))
+                || old == "where" && new == "were" && ASKS_WHERE.is_match(&slice(&src, e.end, src.len())).unwrap_or(false)
+                || AGREES.contains(&old.as_str()) && AGREES.contains(&new.as_str()) && first.iter().any(|f| f.end + 1 == e.start && PLURAL_SUBJECTS.contains(&f.replacement.to_lowercase().as_str()))
+        };
+        let mut kept: Vec<Edit> = first.iter().cloned().chain(main.into_iter().filter(|e| !misread(e) && !first.iter().any(|f| over(e, f)) && !rules_new::echoes(sentence, e, &phrases))).collect();
         // "Who's car is" -> "Whose car is" (rules_new.py whose_edits), before the head's own
         let whose = if sw.soundalike { rules_new::whose_edits(sentence) } else { Vec::new() };
-        let sound: Vec<Edit> = whose.into_iter().chain(self.sound.as_ref().map_or(Vec::new(), |s| s.edits_with(sentence, &cands, sw.names))).collect();
-        for (e, rule) in sound.into_iter().map(|e| (e, "soundalike")).chain(possessive.into_iter().map(|e| (e, "possessive"))) {
+        let sound: Vec<Edit> = whose.into_iter().chain(self.sound.as_ref().map_or(Vec::new(), |s| undress(s.edits_with(&one[0], &cands, sw.names)))).collect();
+        kept = rules_new::mend(sentence, kept);
+        let sound: Vec<Edit> = sound.into_iter().filter(|e| !misread(e)).collect();
+        for (e, rule) in sound.into_iter().map(|e| (e, "soundalike")).chain(undress(possessive).into_iter().map(|e| (e, "possessive"))) {
             if free(&kept, &e) {
                 tags.insert((e.start, e.end), rule);
                 kept.push(e);
@@ -1064,12 +1146,12 @@ impl Grammar {
         }
         let mut maybe: Vec<Edit> = Vec::new();
         if let (Some(easy), None, true) = (&self.easy, given, sw.easy_model) {
-            let easy_edits = lock(easy).correct(&one)?.pop().unwrap_or_default();
+            let easy_edits = undress(lock(easy).correct(&one)?.pop().unwrap_or_default());
             for (e, agreed) in as_spans(&easy_edits).into_iter().filter(same_quotes).map(|e| agree_tagged(&src, unglue(&src, e), &cands, agree_case)) {
                 let before = slice(&src, 0, e.start);
                 let before = last_word(&before);
                 let (old, after) = (slice(&src, e.start, e.end), slice(&src, e.end, src.len()));
-                if self.easy_kind(&old, &e.replacement, &before, &after) && free(&kept, &e) && !rules_new::echoes(sentence, &e, &phrases) {
+                if self.easy_kind(&old, &e.replacement, &before, &after) && !misread(&e) && free(&kept, &e) && !rules_new::echoes(sentence, &e, &phrases) {
                     // a run-on split by a lone stop is rule "split-stops", the easy model's other edits "easy-model"
                     tags.insert((e.start, e.end), if agreed { "soundalike" } else if sw.split_stops && lone_stop(&old, &e.replacement, &before, &after) { "split-stops" } else { "easy-model" });
                     kept.push(e);
@@ -1079,9 +1161,20 @@ impl Grammar {
             }
         }
         if let (Some(spell), false) = (&self.spell, alien || !sw.spelling) {
-            let mut ask = |asks: &[(Vec<String>, usize)]| keep_batch(&self.tagger, &self.split, &mut asked, asks);
             // Document counts + the typo guard
-            let fixes = spell.edits_batch(sentence, &kept, spell_doc.as_ref(), true, context.as_ref(), if rerank { Some(&mut ask) } else { None })?;
+            // an edit that only gives a word its capital doesn't stop the word's fix ("wat" -> "Wat": "What")
+            let capital = |e: &Edit| { let old = slice(&src, e.start, e.end); !old.is_empty() && old.bytes().all(|b| b.is_ascii_alphabetic()) && old != e.replacement && old.to_lowercase() == e.replacement.to_lowercase() };
+            let (capitals, others): (Vec<Edit>, Vec<Edit>) = std::mem::take(&mut kept).into_iter().partition(capital);
+            let read: String = crate::spell::with_edits(&src, &others, 0).0.into_iter().collect();
+            let mut ask = |asks: &[(Vec<String>, usize)]| keep_batch(&self.tagger, &self.split, &mut asked, asks, Some(&read));
+            let mut fixes = spell.edits_batch(sentence, &others, spell_doc.as_ref(), true, context.as_ref(), if rerank { Some(&mut ask) } else { None }, true)?;
+            kept = others;
+            for c in capitals {
+                match fixes.iter_mut().find(|f| c.start < f.end && f.start < c.end) {
+                    Some(f) => f.replacement = crate::heads::upper_first(&f.replacement),
+                    None => kept.push(c),
+                }
+            }
             for f in &fixes {
                 tags.insert((f.start, f.end), "spelling");
             }
@@ -1094,10 +1187,19 @@ impl Grammar {
             }
             kept.extend(contractions);
         }
+        // "how old is you brother": once "you" is "your", nothing asks for "are"
+        let your: Vec<usize> = kept.iter().filter(|f| f.replacement.eq_ignore_ascii_case("your") && slice(&src, f.start, f.end).eq_ignore_ascii_case("you")).map(|f| f.start).collect();
+        kept.retain(|e| !(your.contains(&(e.end + 1)) && matches!((slice(&src, e.start, e.end).to_lowercase().as_str(), e.replacement.to_lowercase().as_str()), ("is", "are") | ("was", "were"))));
         maybe.retain(|e| free(&kept, e));
         let mut trace = Trace::new(sentence);
         trace.edits(&kept, &tags);
-        let fixed = self.tidy(sentence, &apply(sentence, &kept), &mut trace);
+        let mut fixed = self.tidy(sentence, &apply(sentence, &kept), &mut trace);
+        // the table again, on the words the other fixes made: "yuor welcome" -> "your welcome" -> "you're welcome"
+        if fixed != sentence {
+            let again: Vec<Edit> = rules_new::phrase_edits(&self.rules, &fixed, caps, &[]).into_iter().filter(|(_, rule)| *rule == "phrases").map(|(e, _)| e).collect();
+            fixed = apply(&fixed, &again);
+            trace.step(&fixed, Some("phrases"));
+        }
         // the words the dictionary doesn't know: llm-engine.js re-asks only when one of these changes its standing in the document
         let mut unknown: Vec<String> = Vec::new();
         if let Some(spell) = &self.spell {

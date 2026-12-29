@@ -25,7 +25,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fresh = (): Settings => ({
   checkWriting: true, rewriteEnabled: true, dictation: { ...DICTATION }, readAloud: false,
   paused: false, never: ["slack.exe"], apps_on: [], boxes: [{ app: "outlook.exe", automation_id: "Body", class: "", name: "" }], check_new_apps: true,
-  check_shortcut: "Ctrl+Shift+N", pause_shortcut: "Ctrl+Shift+Alt+N", accept_shortcut: "Alt+Enter", grammar_dir: "", model_dir: "",
+  check_shortcut: "Ctrl+Alt+Enter", pause_shortcut: "Ctrl+Shift+Alt+Enter", accept_shortcut: "Alt+Enter", grammar_dir: "", model_dir: "",
   grammar_model: "standard", dialect: "us", dialect_note: false, rules: {},
 });
 const NO_12B = "its file isn't in C:\\nitpicky\\models";
@@ -483,7 +483,7 @@ const everyday: Test[] = [
   ["step 5 with a model: 'Nitpicky is ready', the tray and Finish, which saves and closes the window", async () => {
     await step(5);
     eq(h1(), "Nitpicky is ready", "the title");
-    ok(/Ctrl\+Shift\+N checks now/.test(q(".finish")?.textContent ?? "") && q(".big svg"), "what to do now, under a check");
+    ok(/Ctrl\+Alt\+Enter checks now/.test(q(".finish")?.textContent ?? "") && q(".big svg"), "what to do now, under a check");
     ok(/lives in the tray, by the clock/.test(q(".tray")?.textContent ?? "") && q(".tray .art img") && q(".tray .art svg"), "the tray drawing and its line");
     eq(footerText(), "Back | Finish", "Back and Finish");
     ok(!closed(), "still open");

@@ -261,14 +261,14 @@
     /* Dictation: a round mic beside the pill (the pill's own look), and while listening the pill itself widens to the wave, the clock and, with "In the bar", two lines
        of live words (settled solid, the ones still being guessed lighter, 62% ink: 55% is under 4.5:1). The words' box has a fixed height, so nothing jumps as they grow. */
     .mic-button {
-      position: fixed; z-index: 50; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; background: var(--paper); color: var(--ink);
+      position: fixed; z-index: 49; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; background: var(--paper); color: var(--ink);
       border: 1px solid var(--line); border-radius: 50%; box-shadow: var(--pill-shadow); animation: pop-in .22s var(--glide) backwards;
       transition: opacity .2s ease, background-color .15s ease, box-shadow .15s ease, transform .1s ease;
     }
     .mic-button:hover { background: var(--hover); box-shadow: var(--shadow); }
     .mic-button .icon { width: 16px; height: 16px; }
     .mic-button.typing:not(:hover):not(:focus-visible) { opacity: .4; }
-    .pill-dictation { display: none; align-items: center; gap: 10px; min-width: 0; }
+    .pill-dictation { display: none; flex: 1 1 auto; align-items: center; gap: 10px; min-width: 0; }
     /* The Undo of a voice command's note: "Deleted 'and see you soon' · Undo". The whole pill is the button; this part only says so. */
     .pill-undo, .pill-fix { display: none; flex: none; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; white-space: pre; }
     .pill.undoable .pill-undo, .pill.fixable .pill-fix { display: inline; }
@@ -291,11 +291,11 @@
     .dict-stop i { width: 8px; height: 8px; border-radius: 2px; background: var(--ink); }
     .dict-words { display: none; flex: 1 1 auto; min-width: 0; height: 36px; overflow: hidden; text-align: left; font: 500 13px/18px "Nitpicky UI", system-ui, sans-serif; }
     .dict-words.scrolled { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 45%); mask-image: linear-gradient(to bottom, transparent 0, #000 45%); }
-    .dict-words p { margin: 0; overflow-wrap: anywhere; transition: transform .16s ease-out; }
+    .dict-words p { flex: none; margin: auto 0; overflow-wrap: anywhere; transition: transform .16s ease-out; }
     .dict-words .guess { opacity: .62; }
     .dict-words .quiet { color: var(--muted); }
     .pill.dictating.words { width: min(340px, calc(100vw - 24px)); height: 58px; padding: 6px 8px 6px 14px; border-radius: 22px; }
-    .pill.dictating.words .dict-words { display: block; }
+    .pill.dictating.words .dict-words { display: flex; flex-direction: column; }  /* one line sits in the middle; more start at the top, for renderDictation to lift */
     @keyframes no-number { from { transform: translateX(-20%); } to { transform: translateX(255%); } }
     @keyframes rec-pulse { 50% { opacity: .35; } }
     @keyframes pen-bob { 50% { transform: translate(2px, -2px) rotate(8deg); } }
@@ -711,6 +711,9 @@
   function placePill() {
     if (!field) { pill.hidden = micButton.hidden = true; return; }
     const pillBefore = pill.hidden || followingPage || calm() ? null : pill.getBoundingClientRect();
+    // Growing into the dictation bar or back: that animates the width, so it stops while the pill is measured and goes on from where it was.
+    const growing = pill.getAnimations().find((a) => a.id === "morph"), growLeft = growing ? GROW_MS - growing.currentTime : 0;
+    growing?.cancel();
     const rect = field.getBoundingClientRect(), count = suggestions.length;
     const inView = rect.bottom > 0 && rect.top < innerHeight && rect.width > 90 && rect.height > 24;
     pill.hidden = !inView;
@@ -762,6 +765,7 @@
     if (pill.hidden) return;
     findPillSpot(rect);
     if (pill.classList.contains("mini")) endSettle();
+    if (growing && pillBefore) { growPill(pillBefore, growLeft); return; }
     const pillAfter = pillBox();
     // From the edge that moved less: a pill that only got longer grows in its corner, where a slide from its old left edge would carry it past the box.
     const [fromLeft, fromRight] = pillBefore ? [pillBefore.left - pillAfter.left, pillBefore.right - pillAfter.right] : [0, 0];
@@ -1910,18 +1914,24 @@
   const dictLimits = { listening: 30_000, writing: 120_000 };
   const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
+  // From where the pill was drawn to where it rests now, size and place in one animation: placePill's glide sets the same transform, so the two never run together.
+  const GROW_MS = 240;
+  function growPill(before, duration = GROW_MS) {
+    pill.getAnimations().filter((a) => a.id === "morph" || a.id === "glide").forEach((a) => a.cancel());
+    const after = pill.getBoundingClientRect();
+    pill.animate([
+      { width: `${before.width}px`, height: `${before.height}px`, transform: `translate(${before.left - after.left}px, ${before.top - after.top}px)`, overflow: "hidden" },
+      { width: `${after.width}px`, height: `${after.height}px`, transform: "none", overflow: "hidden" },
+    ], { duration, easing: "cubic-bezier(.2, .9, .3, 1)" }).id = "morph";
+  }
+
   // The pill growing into the bar and back: the size and place glide, the parts fade in (as a card does when its contents change).
   function morphPill(change) {
     if (pill.hidden || calm()) { change(); return; }
     const before = pill.getBoundingClientRect();
     change();
     if (pill.hidden) return;
-    const after = pill.getBoundingClientRect();
-    pill.getAnimations().filter((a) => a.id === "morph").forEach((a) => a.cancel());
-    pill.animate([
-      { width: `${before.width}px`, height: `${before.height}px`, transform: `translate(${before.left - after.left}px, ${before.top - after.top}px)`, overflow: "hidden" },
-      { width: `${after.width}px`, height: `${after.height}px`, transform: "none", overflow: "hidden" },
-    ], { duration: 240, easing: "cubic-bezier(.2, .9, .3, 1)" }).id = "morph";
+    growPill(before);
     for (const child of pill.querySelectorAll(".pill-dictation > *, .pill-text, .pill-undo")) child.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
   }
 
@@ -1955,6 +1965,7 @@
     }
     // Two lines show: the newest at the bottom, older ones lifted out under a soft fade.
     const lift = Math.max(0, Math.round(p.offsetHeight - box.clientHeight));
+    p.style.transition = quiet ? "none" : "";  // Listening… and Writing… are new lines, not the lifted words sliding back
     p.style.transform = `translateY(-${lift}px)`;
     box.classList.toggle("scrolled", lift > 0);
   }

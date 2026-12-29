@@ -110,7 +110,9 @@ pub fn apply_labels(tokens: &[(String, Option<usize>)], labels: &[String], decod
             out.push((text.clone(), *origin));
             out.push((added.to_string(), None));
         } else if let Some(word) = label.strip_prefix("$REPLACE_") {
-            out.push((word.to_string(), *origin));
+            // "rely the parents": the model adds "on" and also turns "the" into "on"; the added one is enough
+            let twice = out.last().is_some_and(|(w, o): &(String, Option<usize>)| w == word && o.is_none());
+            out.push((if twice { text.clone() } else { word.to_string() }, *origin));
         } else if label == "$DELETE" {
             // dropped
         } else if label.starts_with("$TRANSFORM_") {
@@ -208,6 +210,10 @@ mod tests {
         let labels = strs(&["$TRANSFORM_VERB_VB_VBZ", "$TRANSFORM_AGREEMENT_SINGULAR", "$MERGE_SPACE"]);
         let got: Vec<_> = apply_labels(&one, &labels, &decode).into_iter().map(|(t, _)| t).collect();
         assert_eq!(got, strs(&["be", "a", "z"]));
+        // A word just added is not written a second time over the next one: "rely on the", never "rely on on".
+        let one: Vec<_> = ["rely", "the", "parents"].iter().enumerate().map(|(k, t)| (t.to_string(), Some(k))).collect();
+        let got: Vec<_> = apply_labels(&one, &strs(&["$APPEND_on", "$REPLACE_on"]), &decode).into_iter().map(|(t, _)| t).collect();
+        assert_eq!(got, strs(&["rely", "on", "the", "parents"]));
         assert!(VerbDecoder::try_from_text("go_went\n").is_err());
         assert_eq!(transform("iPhone", "$TRANSFORM_CASE_CAPITAL_1", &decode).unwrap(), "iPhone");
         assert_eq!(transform("éCOLE", "$TRANSFORM_CASE_CAPITAL", &decode).unwrap(), "École");

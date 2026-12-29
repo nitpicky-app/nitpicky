@@ -115,6 +115,7 @@ pub struct Tagger {
     decode: VerbDecoder,
     id2label: HashMap<usize, String>,
     keep: usize,
+    capital: Option<usize>,
     incorrect: usize,
     max_length: usize,
     cache: HashMap<Vec<String>, Scores>, // the newest KEPT, as in the JS
@@ -277,11 +278,12 @@ impl Tagger {
             config[map][name].as_u64().map(|n| n as usize).ok_or_else(|| bad(&format!("\"{map}\" has no {name:?}")))
         };
         let (keep, incorrect) = (id("label2id", "keep_label")?, id("d_label2id", "incorrect_label")?);
+        let capital = config["label2id"]["$TRANSFORM_CASE_CAPITAL"].as_u64().map(|n| n as usize);
         let bpe = Bpe::try_load(&read_json(&model_dir.join("tokenizer.json"))?)?;
         let split = WordSplit::try_load(rules)?;
         let decode = VerbDecoder::try_from_text(&read(verbs)?)?;
         let session = open_session(onnx, threads)?;
-        Ok(Tagger { session, split, bpe, decode, id2label, keep, incorrect, max_length, cache: HashMap::new(), order: VecDeque::new(), hidden: Vec::new(), min_error_prob: None })
+        Ok(Tagger { session, split, bpe, decode, id2label, keep, capital, incorrect, max_length, cache: HashMap::new(), order: VecDeque::new(), hidden: Vec::new(), min_error_prob: None })
     }
 
     /// Runs the model on the token lists not yet scored (each once, padded to the longest in the batch) and caches the result.
@@ -438,6 +440,11 @@ impl Tagger {
     /// The $KEEP label's id.
     pub fn keep_id(&self) -> usize {
         self.keep
+    }
+
+    /// The id of the label that only gives the word a capital, if the model has it.
+    pub fn capital_id(&self) -> Option<usize> {
+        self.capital
     }
 
     /// `labels_for` of each token list, the ones not yet read scored now in one batch: keep_rerank puts a word's best candidates

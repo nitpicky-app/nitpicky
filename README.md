@@ -14,7 +14,7 @@
 
 [Features](#features) • [Install](#install) • [Models](#models) • [Benchmarks](#benchmarks) • [Privacy](#privacy) • [Build it](#build-it) • [Website](https://nitpicky-app.github.io/nitpicky/)
 
-<p><img src="docs/brand/demo.gif" width="800" alt="A message with four mistakes is typed in the browser. Nitpicky underlines them, a card explains each one, and Accept fixes it."></p>
+<p><img src="docs/brand/demo.gif" width="800" alt="Nitpicky underlines four mistakes in a message, explains each one and fixes them. Then it rewrites a selected passage, and fixes a mistake in a Windows text editor."></p>
 
 </div>
 

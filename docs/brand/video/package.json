@@ -1,0 +1,18 @@
+{
+  "name": "nitpicky-video",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio index.tsx",
+    "render": "remotion render index.tsx Nitpicky out/nitpicky.mp4 --concurrency=4 --codec=h264 --pixel-format=yuv420p --color-space=bt709 --crf=20 --muted",
+    "poster": "remotion still index.tsx Poster out/nitpicky-poster.png",
+    "gif": "node gif.mjs"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.552",
+    "@remotion/media": "4.0.552",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "remotion": "4.0.552"
+  }
+}

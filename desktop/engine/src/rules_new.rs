@@ -254,7 +254,7 @@ const AUX: [&str; 19] = ["have", "has", "had", "having", "been", "be", "being", 
 static WORD_BARE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?<![{WC}@#/\\.'’:=<>`$\&+\~-])([A-Za-z]+)(?![{WC}'’@/\\-])")));
 static PREV_WORD: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"[{WC}']+")));
 static AFTER_WORD: LazyLock<Regex> = LazyLock::new(|| re(r#"[^.!?"'(\s]\s*$"#));
-static TABLE: LazyLock<HashMap<String, (String, String)>> = LazyLock::new(irregular_table);
+static TABLE: LazyLock<HashMap<String, (String, String, String)>> = LazyLock::new(irregular_table);
 
 /// The word (lowercase) is an irregular verb or noun with a regular ending: spell.py irregular().
 pub fn in_irregular_table(w: &str) -> bool {
@@ -279,8 +279,8 @@ fn regular_forms(base: &str) -> HashSet<String> {
     forms
 }
 
-/// {wrong form: (right past, right participle)} for verbs, {wrong: (right plural, right plural)} for nouns, from irregulars.json.
-fn irregular_table() -> HashMap<String, (String, String)> {
+/// {wrong form: (right past, right participle, base)} for verbs, {wrong: the right plural three times} for nouns, from irregulars.json.
+fn irregular_table() -> HashMap<String, (String, String, String)> {
     let data: serde_json::Value = serde_json::from_str(include_str!("../../../shared/irregulars.json")).expect("irregulars.json");
     let text = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
     let mut table = HashMap::new();
@@ -290,13 +290,13 @@ fn irregular_table() -> HashMap<String, (String, String)> {
             continue;
         }
         for wrong in regular_forms(&base) {
-            table.entry(wrong).or_insert((past.clone(), pp.clone()));
+            table.entry(wrong).or_insert((past.clone(), pp.clone(), base.clone()));
         }
     }
     for row in data["nouns"].as_array().into_iter().flatten() {
         let (sg, pl) = (text(&row[0]), text(&row[1]));
         for wrong in [format!("{sg}s"), format!("{sg}es")] {
-            table.entry(wrong).or_insert((pl.clone(), pl.clone()));
+            table.entry(wrong).or_insert((pl.clone(), pl.clone(), pl.clone()));
         }
     }
     table
@@ -348,40 +348,76 @@ fn verb_forms(text: &str) -> String {
     })
 }
 
+// The words irregular_form looks past ("have you ever finded") and the ones a base form follows ("did he goed", "will taked")
+const PASSED: [&str; 14] = ["never", "ever", "already", "just", "always", "not", "also", "even", "only", "really", "still", "often", "almost", "all"];
+const SUBJECTS: [&str; 7] = ["i", "you", "he", "she", "it", "we", "they"];
+const BASE_AFTER: [&str; 24] = ["do", "does", "did", "don't", "doesn't", "didn't", "dont", "doesnt", "didnt", "can", "could", "will", "would", "shall", "should", "must", "may", "might",
+    "can't", "won't", "cannot", "couldn't", "wouldn't", "shouldn't"];
+
+/// The form of an irregular verb (past, participle, base) that fits after `before`: the participle after have / be / get, the base form after do / did, a modal
+/// or "to", else the past. rules_new.py irregular_form.
+fn irregular_form<'a>(before: &str, (past, pp, base): &'a (String, String, String)) -> &'a str {
+    let clause = before.rsplit(['.', ',', ';', ':', '!', '?', '(', ')', '"', '\n']).next().unwrap_or("").to_lowercase().replace('’', "'");
+    let mut subject = false;
+    for w in PREV_WORD.find_iter(&clause).flatten().map(|m| m.as_str()).collect::<Vec<_>>().into_iter().rev().take(4) {
+        let tail = w.rsplit_once('\'').map(|(_, t)| t);
+        if BASE_AFTER.contains(&w) || !subject && (w == "to" || w == "let's" || tail == Some("ll")) {
+            return base;
+        }
+        if AUX.contains(&w) || matches!(tail, Some("ve" | "d" | "s" | "re" | "m")) {
+            return if !subject || ["have", "has", "had"].contains(&w) { pp } else { past };
+        }
+        if SUBJECTS.contains(&w) && !subject {
+            subject = true;
+        } else if !PASSED.contains(&w) {
+            break;
+        }
+    }
+    past
+}
+
+/// The words of `src` in the table of irregular forms, fixed before the models' and the spelling layer's edits ("catched" -> "caught", not "cached").
+fn irregular_edits(lang: &Lang, m: &str, idx: &Idx) -> Vec<Edit> {
+    WORD_BARE.find_iter(m).flatten().filter_map(|w| {
+        let fixed = over_regular_word(lang, m, w.start(), w.as_str())?;
+        TABLE.contains_key(&w.as_str().to_lowercase()).then(|| Edit { start: idx.at(w.start()), end: idx.at(w.end()), replacement: fixed })
+    }).collect()
+}
+
 /// An over-regularized irregular form -> the right form, only when the word is not in the dictionary and the right form is. Verbs with
 /// different past and participle: the participle after have / be / get, else the past. Also the productive plural: consonant + "ys" -> "ies".
 pub fn over_regular(lang: &Lang, text: &str) -> String {
     let (mut out, mut at) = (String::new(), 0);
     for m in WORD_BARE.find_iter(text).flatten() {
-        let w = m.as_str();
-        let lw = w.to_lowercase();
-        let title = w.starts_with(|c: char| c.is_ascii_uppercase()) && w[1..].chars().all(|c| c.is_ascii_lowercase());
-        let lower = w.chars().all(|c| c.is_ascii_lowercase());
-        let before = &text[..m.start()];
-        if !(lower || title) || lang.spell.known(&lw) || before.matches('`').count() % 2 == 1 {
-            continue;
-        }
-        if title && AFTER_WORD.is_match(before).unwrap_or(false) { // a name in mid-sentence ("Sayd")
-            continue;
-        }
-        let right = if let Some((past, pp)) = TABLE.get(&lw) {
-            let prev = PREV_WORD.find_iter(before).flatten().last().map_or(String::new(), |p| p.as_str().to_lowercase());
-            if AUX.contains(&prev.as_str()) { pp.clone() } else { past.clone() }
-        } else if lw.len() > 3 && lw.ends_with("ys") && !"aeiouy".contains(&lw[lw.len() - 3..lw.len() - 2]) {
-            if !lang.spell.known(&lw[..lw.len() - 1]) {
-                continue;
-            }
-            format!("{}ies", &lw[..lw.len() - 2])
-        } else {
-            continue;
-        };
-        if lang.spell.known(&right) {
+        if let Some(right) = over_regular_word(lang, text, m.start(), m.as_str()) {
             out += &text[at..m.start()];
-            out += &keep_case(w, &right);
+            out += &right;
             at = m.end();
         }
     }
     verb_forms(&(out + &text[at..]))
+}
+
+/// over_regular for the word `w` at byte `start` of `text`: its right form, if it is an over-regularized one.
+fn over_regular_word(lang: &Lang, text: &str, start: usize, w: &str) -> Option<String> {
+    let lw = w.to_lowercase();
+    let title = w.starts_with(|c: char| c.is_ascii_uppercase()) && w[1..].chars().all(|c| c.is_ascii_lowercase());
+    let lower = w.chars().all(|c| c.is_ascii_lowercase());
+    let before = &text[..start];
+    if !(lower || title) || lang.spell.known(&lw) || before.matches('`').count() % 2 == 1 {
+        return None;
+    }
+    if title && AFTER_WORD.is_match(before).unwrap_or(false) { // a name in mid-sentence ("Sayd")
+        return None;
+    }
+    let right = if let Some(forms) = TABLE.get(&lw) {
+        irregular_form(before, forms).to_string()
+    } else if lower && lw.len() > 3 && lw.ends_with("ys") && !"aeiouy".contains(&lw[lw.len() - 3..lw.len() - 2]) && lang.spell.known(&lw[..lw.len() - 1]) {
+        format!("{}ies", &lw[..lw.len() - 2])
+    } else {
+        return None;
+    };
+    lang.spell.known(&right).then(|| keep_case(w, &right))
 }
 
 /// The text rules (title, bracket, overreg: the order Python runs them in, then the spelling dialect) on the final text `out` of the writer's text `src`.
@@ -724,7 +760,7 @@ fn contraction_edits(lang: &Lang, m: &str, idx: &Idx) -> Vec<Edit> {
 
 // As in rules_new.py negative_edits: a misspelled negative ("did'nt", "doens't", "didnot"; edits::misspelled_negative). Models read it as its
 // verb ("did"), so it is a pre edit.
-static NEGATIVE_WORD: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?<![{WC}@#/\\.'’-])[A-Za-z]+(?:['’][A-Za-z]+)*['’]?(?![{WC}'’/\\@-]|\.[{WC}])")));
+static NEGATIVE_WORD: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?<![{WC}@#/\\.'’-])(?<![HhCcWw]oul )[A-Za-z]+(?:['’][A-Za-z]+)*['’]?(?![{WC}'’/\\@-]|\.[{WC}])")));
 static OPEN_QUOTE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?<![{WC}])['‘](?=[{WC}])")));
 static ENDS_NEGATIVE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(?:n['’]t|\bnot|cannot)$"));
 
@@ -754,12 +790,28 @@ struct Phrase {
     rule: &'static str,
 }
 
+#[derive(serde::Deserialize)]
+struct Lists {
+    phrases: Vec<(String, String, HashMap<String, String>)>,
+    #[serde(rename = "name-capitals")]
+    names: Vec<(String, String, HashMap<String, String>)>,
+    patterns: PatternRows,
+}
+#[derive(serde::Deserialize)]
+struct PatternRows {
+    words: HashMap<String, String>,
+    rows: Vec<[String; 4]>,
+}
+
+fn lists() -> Lists {
+    serde_json::from_str(include_str!("../../../shared/phrases.json")).unwrap_or_else(|e| panic!("phrases.json: {e}"))
+}
+
 static PHRASES: LazyLock<HashMap<String, Vec<Phrase>>> = LazyLock::new(|| {
-    type Rows = Vec<(String, String, HashMap<String, String>)>;
-    let mut lists: HashMap<String, Rows> = serde_json::from_str(include_str!("../../../shared/phrases.json")).unwrap_or_else(|e| panic!("phrases.json: {e}"));
     let mut table: HashMap<String, Vec<Phrase>> = HashMap::new();
-    for rule in ["phrases", "name-capitals"] {
-        for (wrong, right, cond) in lists.remove(rule).unwrap_or_default() {
+    let lists = lists();
+    for (rule, rows) in [("phrases", lists.phrases), ("name-capitals", lists.names)] {
+        for (wrong, right, cond) in rows {
             let wrong: Vec<String> = wrong.split(' ').map(str::to_string).collect();
             let cond = cond.into_iter().map(|(k, v)| (k, v.split(' ').map(str::to_string).collect())).collect();
             table.entry(wrong[0].clone()).or_default().push(Phrase { wrong, right, cond, rule });
@@ -802,6 +854,9 @@ pub fn phrase_edits(rules: &Rules, src: &str, caps: bool, others: &[Edit]) -> Ve
             }
             let gap = m[if i > 0 { words[i - 1].2 } else { 0 }..s].trim();
             let prev = gap.chars().last().map(String::from).unwrap_or_else(|| if i > 0 { words[i - 1].0.clone() } else { "^".into() });
+            if p.rule == "phrases" && n == 1 && i > 0 && gap.is_empty() && old.starts_with(|c: char| c.is_ascii_uppercase()) && !p.right.starts_with(char::is_uppercase) {
+                continue; // a capital after another word: a name ("a Trane furnace")
+            }
             let gap = m[e..after.map_or(m.len(), |a| a.1)].trim();
             let next = gap.chars().next().map(String::from).unwrap_or_else(|| after.map_or("$".into(), |a| a.0.clone()));
             let has = |k: &str, w: &str| p.cond.get(k).map(|list| list.contains(w));
@@ -811,10 +866,102 @@ pub fn phrase_edits(rules: &Rules, src: &str, caps: bool, others: &[Edit]) -> Ve
             }
             let start = idx.at(s);
             let cap = old.starts_with(|c: char| c.is_ascii_uppercase()) || others.iter().any(|o| o.start == start && o.replacement.starts_with(char::is_uppercase));
-            let replacement = if cap { p.right[..1].to_uppercase() + &p.right[1..] } else { p.right.clone() };
+            // in all-lowercase text the writer's "i" stays
+            let small = !caps && p.right.starts_with('I') && p.wrong[0].starts_with('i');
+            let replacement = if cap { p.right[..1].to_uppercase() + &p.right[1..] } else if small { format!("i{}", &p.right[1..]) } else { p.right.clone() };
+            let replacement = if old.contains('’') { replacement.replace('\'', "’") } else { replacement };
             out.push((Edit { start, end: idx.at(e), replacement }, p.rule));
             end = e;
             break;
+        }
+    }
+    if rules.phrases {
+        let more: Vec<_> = pattern_edits(&m, src).into_iter().filter(|e| !out.iter().any(|(o, _): &(Edit, _)| e.start < o.end && o.start < e.end)).collect();
+        out.extend(more.into_iter().map(|e| (e, "phrases")));
+        out.sort_by_key(|(e, _)| e.start);
+    }
+    out
+}
+
+/// phrases.json's "patterns" (see rules_new.py patterns): the pattern and its replacement
+static PATTERNS: LazyLock<(regex::RegexSet, Vec<(Regex, String)>)> = LazyLock::new(|| {
+    let table = lists().patterns;
+    let edge = format!("(?-i:(?<![{WC}'-])(?=[{WC}'-])|(?<=[{WC}'-])(?![{WC}'-]))"); // -i: case changes nothing here, and folding every letter is slow to build
+    let rows: Vec<(String, String)> = table.rows.into_iter().map(|[pattern, right, ..]| {
+        (table.words.iter().fold(pattern, |p, (name, words)| p.replace(&format!("{{{name}}}"), words)), right)
+    }).collect();
+    let quick = regex::RegexSetBuilder::new(rows.iter().map(|(p, _)| without_looks(p))).case_insensitive(true).size_limit(1 << 28).build().expect("the patterns without their look-arounds");
+    (quick, rows.into_iter().map(|(p, right)| (re(&format!("(?i){}", p.replace('~', &edge))), right)).collect())
+});
+
+/// A pattern without its look-arounds and word edges: it matches wherever the pattern does, and one quick pass can try them all at once.
+fn without_looks(pattern: &str) -> String {
+    let (mut out, mut rest) = (String::new(), pattern);
+    while let Some(c) = rest.chars().next() {
+        if ["(?=", "(?!", "(?<=", "(?<!"].iter().any(|look| rest.starts_with(look)) {
+            let mut depth = 0;
+            let end = rest.find(|c| {
+                depth += match c { '(' => 1, ')' => -1, _ => 0 };
+                depth == 0
+            });
+            rest = &rest[end.expect("a closed group") + 1..];
+        } else {
+            if c != '~' {
+                out.push(c);
+            }
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
+/// Builds the patterns now, so the first check doesn't wait for them.
+pub fn warm() {
+    LazyLock::force(&PATTERNS);
+}
+
+/// The table's patterns over the sentence `src` (`masked` is its masked text): each edit without the words it leaves as they are. The first pattern
+/// that fits a place has it.
+fn pattern_edits(masked: &str, src: &str) -> Vec<Edit> {
+    let text = masked.replace('’', "'");
+    let chars: Vec<char> = src.chars().collect();
+    let idx = Idx::new(&text);
+    let slice = |g: fancy_regex::Match| chars[idx.at(g.start())..idx.at(g.end())].iter().collect::<String>();
+    let mut out: Vec<Edit> = Vec::new();
+    let (quick, patterns) = &*PATTERNS;
+    for (pattern, right) in quick.matches(&text).iter().map(|i| &patterns[i]) {
+        for m in pattern.captures_iter(&text).flatten() {
+            let whole = m.get(0).unwrap();
+            let old = slice(whole);
+            if whole.as_str().contains('\0') || old.chars().count() > 1 && old.chars().any(char::is_uppercase) && !old.chars().any(char::is_lowercase) {
+                continue;
+            }
+            let mut new = right.clone();
+            for g in 1..10 {
+                let key = format!("${g}");
+                if new.contains(&key) {
+                    new = new.replace(&key, &m.get(g).map(slice).unwrap_or_default());
+                }
+            }
+            if old.starts_with(char::is_uppercase) {
+                new = new[..1].to_uppercase() + &new[1..];
+            }
+            if old.contains('’') {
+                new = new.replace('\'', "’");
+            }
+            let (mut a, mut b): (&[&str], &[&str]) = (&old.split(' ').collect::<Vec<_>>(), &new.split(' ').collect::<Vec<_>>());
+            let mut start = idx.at(whole.start());
+            while a.len() > 1 && b.len() > 1 && a[0] == b[0] {
+                start += a[0].chars().count() + 1;
+                (a, b) = (&a[1..], &b[1..]);
+            }
+            while a.len() > 1 && b.len() > 1 && a[a.len() - 1] == b[b.len() - 1] {
+                (a, b) = (&a[..a.len() - 1], &b[..b.len() - 1]);
+            }
+            let e = Edit { start, end: start + a.join(" ").chars().count(), replacement: b.join(" ") };
+            if a != b && !out.iter().any(|o| e.start < o.end && o.start < e.end) {
+                out.push(e);
+            }
         }
     }
     out
@@ -824,7 +971,8 @@ pub fn phrase_edits(rules: &Rules, src: &str, caps: bool, others: &[Edit]) -> Ve
 /// too switch's "of" -> "off".
 pub fn is_contraction_edit(src: &str, e: &Edit) -> bool {
     let old: String = src.chars().skip(e.start).take(e.end - e.start).collect();
-    !old.contains([' ', ';']) && e.replacement != "off" // "of" -> "off" is the too switch's (of_off_edits)
+    // "of" -> "off" is the too switch's (of_off_edits), "runned" -> "ran" is overreg's
+    !old.contains([' ', ';']) && e.replacement != "off" && !in_irregular_table(&old.to_lowercase())
 }
 
 /// rules_new.py echoes(): a model's edit beside a table fix that only adds the fix's own words ("receipt incase" -> "receipt in" + "in case")
@@ -927,6 +1075,84 @@ pub fn pre_edits(rules: &Rules, lang: &Lang, src: &str) -> Vec<Edit> {
     pre_edits_caps(rules, lang, src, true)
 }
 
+static SPACE_TOKEN: LazyLock<Regex> = LazyLock::new(|| re(&format!("[{WC}'’@#/.-]+")));
+/// "thats how", "wont he": the apostrophe rules' words
+const NO_APOSTROPHE: &str = "thats whats hes shes lets wheres theres whos heres hows dont cant wont didnt doesnt isnt arent wasnt werent havent hasnt hadnt couldnt wouldnt shouldnt aint im ive id youre youve youll youd theyre theyve theyll theyd weve";
+/// web count up to which a dictionary word beside a moved space counts as a slip ("eon", "orts")
+const SPACE_RARE: f64 = 20.0;
+/// ... and how much oftener two words are seen together for a wrong letter to be likelier than a moved space, after a word and after a lone letter ("i nevery")
+const SPACE_SLIP: [f64; 2] = [0.2, 20.0];
+
+/// A space typed one letter early or late ("th eworld", "lookf or", "o fmy"): two words the dictionary has, seen together, where the typed ones aren't.
+fn space_edits(lang: &Lang, m: &str, idx: &Idx) -> Vec<Edit> {
+    let (sp, one) = (lang.spell, |list: &str, w: &str| list.split_ascii_whitespace().any(|x| x == w));
+    let toks: Vec<(&str, usize, usize)> = SPACE_TOKEN.find_iter(m).flatten().map(|t| (t.as_str(), t.start(), t.end())).collect();
+    let pair = |a: &str, b: &str| sp.pair_count(&format!("{a} {b}"));
+    let half = |w: &str| sp.known(w) && (w.len() > 2 || crate::spell::short_word(w));
+    let (mut out, mut last) = (Vec::new(), 0);
+    for (k, t) in toks.windows(2).enumerate() {
+        let ((a, start, end), (b, next, _)) = (t[0], t[1]);
+        let b = b.trim_end_matches('.');
+        let bi = if b.len() == 2 && b.ends_with('I') { b.to_lowercase() } else { b.to_string() }; // "an dI"
+        let b = bi.as_str();
+        if start < last || &m[end..next] != " " || b.is_empty() || !a.bytes().all(|c| c.is_ascii_alphabetic()) || !b.bytes().all(|c| c.is_ascii_lowercase()) || a[1..].bytes().any(|c| c.is_ascii_uppercase()) {
+            continue;
+        }
+        let (stop, la) = (next + b.len(), a.to_lowercase());
+        let before = if k > 0 && &m[toks[k - 1].2..start] == " " { toks[k - 1].0.to_lowercase() } else { String::new() };
+        let after = match toks.get(k + 2) { Some(t) if &m[stop..t.1] == " " => t.0.to_lowercase().trim_end_matches('.').to_string(), _ => String::new() };
+        let beside = |p: &str, q: &str| (pair(&before, p) + 1.0).ln() + (pair(q, &after) + 1.0).ln();
+        let old = pair(&la, b);
+        let mut best: Option<(f64, String, String, f64, f64)> = None;
+        for (x, y) in [(la[..la.len() - 1].to_string(), format!("{}{b}", &la[la.len() - 1..])), (format!("{la}{}", &b[..1]), b[1..].to_string())] {
+            if x.is_empty() || y.is_empty() || !half(&x) || !half(&y) {
+                continue;
+            }
+            let (n, context) = (pair(&x, &y), beside(&x, &y) - beside(&la, b));
+            let v = (n + 1.0).ln() + context;
+            if best.as_ref().is_none_or(|q| v > q.0) {
+                best = Some((v, x, y, n, context));
+            }
+        }
+        let Some((_, x, y, n, context)) = best else { continue };
+        let two = [la.as_str(), b];
+        let junk: Vec<&str> = two.into_iter().filter(|w| !half(w) || sp.count(w) <= SPACE_RARE).collect();
+        let low = sp.count(&x).min(sp.count(&y));
+        // a commoner word than the two is meant as it stands ("choosen one"), unless they are often seen together
+        let enough = if junk.iter().any(|w| sp.count(w) <= 0.0) { 10.0 } else { 30.0 };
+        let meant = n < enough && two.iter().any(|w| w.len() > 1 && sp.known(w) && sp.count(w) > low);
+        // "what time si it": two letters the other way round
+        let turned = [(la.as_str(), b), (b, la.as_str())].iter().any(|(w, other)| w.len() == 2 && !half(w) && half(other) && crate::spell::short_word(&w.chars().rev().collect::<String>()));
+        // "Ther are" is "There are", not "The rare": one letter mends the word better
+        let near = |w: &str| sp.lexicon_near(w, 1).into_iter().filter(|x| x.as_bytes()[0] == w.as_bytes()[0]).collect::<Vec<_>>();
+        let slip = SPACE_SLIP[usize::from(la.len() == 1)] * n < match (sp.known(&la), sp.known(b)) {
+            (false, true) if sp.listed_fix(&la).is_some() => f64::INFINITY,
+            (true, false) if sp.listed_fix(b).is_some() => f64::INFINITY,
+            (false, true) => near(&la).iter().map(|w| pair(w, b)).fold(0.0, f64::max),
+            (true, false) => near(b).iter().map(|w| pair(&la, w)).fold(0.0, f64::max),
+            _ => 0.0,
+        };
+        let moved = if la == b || meant || turned || slip || two.iter().any(|w| one(NO_APOSTROPHE, w)) {
+            false
+        } else if la == "i" { // "I tought" is no "It ought"
+            n >= 200.0 && old <= 0.0
+        } else if la == "a" {
+            n >= 100.0 && old <= 0.0
+        } else if !junk.is_empty() {
+            (n >= 3.0 || junk.len() == 2 && low >= 20.0 || low >= 500.0 && context >= 0.0) && (n >= 20.0 || junk.iter().all(|w| w.len() < 3 || sp.count(w) * 20.0 <= low)) && n >= old && (n >= 30.0 || context >= -3.0)
+        } else {
+            n >= 100.0 && old * 50.0 <= n && context >= 5.0
+        };
+        if moved {
+            let i = |w: &str| if w == "i" { "I".to_string() } else { w.to_string() };
+            let x = if a.starts_with(|c: char| c.is_ascii_uppercase()) { crate::heads::upper_first(&x) } else { i(&x) };
+            out.push(Edit { start: idx.at(start), end: idx.at(stop), replacement: format!("{x} {}", i(&y)) });
+            last = stop;
+        }
+    }
+    out
+}
+
 /// `pre_edits` with `caps`: the text has a capital letter somewhere (the lower guard's test). The apostrophe rule is silent in all-lowercase text:
 /// that is the writer's style.
 pub fn pre_edits_caps(rules: &Rules, lang: &Lang, src: &str, caps: bool) -> Vec<Edit> {
@@ -935,7 +1161,7 @@ pub fn pre_edits_caps(rules: &Rules, lang: &Lang, src: &str, caps: bool) -> Vec<
     let foreign_looking = || lang.spell.foreign_share(src, APOS_FOREIGN_SHARE)
         || src.split(|c: char| !c.is_alphabetic()).any(|w| !w.is_ascii() && !lang.spell.known(w));
     let apostrophe = rules.contractions_missing_apostrophe && caps && !foreign_looking();
-    if !(rules.semi || rules.split || rules.too || rules.contractions_missing_apostrophe) || code_tokens(src) >= 2 {
+    if !(rules.semi || rules.split || rules.too || rules.contractions_missing_apostrophe || rules.overreg) || code_tokens(src) >= 2 {
         return Vec::new();
     }
     let m = masked(src);
@@ -952,6 +1178,9 @@ pub fn pre_edits_caps(rules: &Rules, lang: &Lang, src: &str, caps: bool) -> Vec<
         }
     }
     if rules.split {
+        if !foreign_looking() {
+            out.extend(space_edits(lang, &m, &idx));
+        }
         let toks: Vec<_> = SPLIT_WORD.find_iter(&m).flatten().collect();
         for p in toks.windows(2) {
             let (x, y) = (&p[0], &p[1]);
@@ -993,6 +1222,10 @@ pub fn pre_edits_caps(rules: &Rules, lang: &Lang, src: &str, caps: bool) -> Vec<
         let more: Vec<Edit> = of_off_edits(&m, &idx).into_iter().filter(|c| !out.iter().any(|o| o.start < c.end && c.start < o.end)).collect();
         out.extend(more);
     }
+    if rules.overreg {
+        let more: Vec<Edit> = irregular_edits(lang, &m, &idx).into_iter().filter(|c| !out.iter().any(|o| o.start < c.end && c.start < o.end)).collect();
+        out.extend(more);
+    }
     out.sort_by_key(|e| e.start);
     out
 }
@@ -1016,6 +1249,31 @@ static LAST_LETTERS: LazyLock<Regex> = LazyLock::new(|| re(r"[A-Za-z']+"));
 static WHOSE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?<![{WC}'’])([Ww])ho['’]s[ \t]+([a-z]+)[ \t]+(?:is|was|are|were)(?![{WC}'’])")));
 const WHOSE_NOT: &str = "there here next that this it in out up down on off ready right wrong not never also still really just always even only been being \
     the a an to so very too now then back home first last online inside outside over away around all";
+
+/// Two slips of the models, mended (rules_new.py mend): "am living" -> "have living" lacks its "been", and "Its realy good" -> "It's was really good"
+/// ("It's was really good") has a verb too many.
+pub fn mend(src: &str, edits: Vec<Edit>) -> Vec<Edit> {
+    let chars: Vec<char> = src.chars().collect();
+    let text = |a: usize, b: usize| chars_str(&chars[a..b]);
+    let ing = |s: &str| s.split_whitespace().next().is_some_and(|w| w.len() > 4 && w.ends_with("ing"));
+    let next_ing: Vec<bool> = edits.iter().map(|e| {
+        let after = text(e.end, chars.len());
+        let gap = after.len() - after.trim_start_matches(' ').len();
+        gap == 1 && ing(edits.iter().find(|f| f.start == e.end + 1).map_or(&after[1..], |f| f.replacement.as_str()))
+    }).collect();
+    edits.into_iter().zip(next_ing).map(|(mut e, ing)| {
+        let old = text(e.start, e.end).to_lowercase();
+        if ing && ["am", "is", "are", "'m", "'re"].contains(&old.as_str()) && ["have", "has", "'ve"].contains(&e.replacement.as_str()) {
+            e.replacement += " been";
+        }
+        for (clitic, verb) in [("'s", "was"), ("'s", "is"), ("'re", "are"), ("'re", "were")] {
+            if !old.split(' ').any(|w| w == verb) {
+                e.replacement = e.replacement.replace(&format!("{clitic} {verb} "), &format!("{clitic} "));
+            }
+        }
+        e
+    }).collect()
+}
 
 /// rules_new.py whose_edits: edits for "who's" -> "whose" in `src` (see above).
 pub fn whose_edits(src: &str) -> Vec<Edit> {
@@ -1097,7 +1355,7 @@ pub fn dup_fix(rules: &Rules, out: &str) -> String {
     for c in found.iter().rev() {
         let (first, rest) = (c.get(1).unwrap(), c.get(2).unwrap());
         let w = first.as_str().to_lowercase();
-        if (CLOSED_CLASS.contains(&w.as_str()) || DUP_ALSO.contains(&w.as_str())) && !DUP_SKIP.contains(&w.as_str()) && !rest.as_str().split_whitespace().any(|t| t.starts_with(char::is_uppercase)) {
+        if (CLOSED_CLASS.contains(&w.as_str()) || DUP_ALSO.contains(&w.as_str())) && !DUP_SKIP.contains(&w.as_str()) && (w == "i" || !rest.as_str().split_whitespace().any(|t| t.starts_with(char::is_uppercase))) {
             chars.drain(idx.at(first.end())..idx.at(rest.end()));
         }
     }
@@ -1167,7 +1425,8 @@ pub fn respelled(rules: &Rules, old: &str, new: &str) -> bool {
         return false;
     }
     let letters = |t: &str| t.to_lowercase().chars().filter(char::is_ascii_lowercase).collect::<String>();
-    let joined = rules.split && old.matches(' ').count() > new.matches(' ').count(); // never a space ADDED ("everyday" -> "every day")
+    let (had, has) = (old.matches(' ').count(), new.matches(' ').count());
+    let joined = rules.split && (had > has || had == has && had > 0 && old.to_lowercase() != new.to_lowercase()); // or moved ("th eworld"), never a space ADDED ("everyday" -> "every day")
     let semi = rules.semi && old.contains(';') && !new.contains(';');
     (joined || semi) && letters(old) == letters(new) && new.matches('\'').count() >= old.matches('\'').count() && !letters(new).is_empty()
 }
@@ -1278,6 +1537,12 @@ mod tests {
                 assert_eq!(over_regular(l, s), s, "{s}");
             }
         });
+    }
+
+    #[test]
+    fn over_regularized_edits_are_their_own_rule() {
+        let edit = |old: &str, new: &str| is_contraction_edit(old, &Edit { start: 0, end: old.len(), replacement: new.into() });
+        assert!(edit("dont", "don't") && !edit("runned", "ran") && !edit("Catched", "Caught"));
     }
 
     #[test]
@@ -1404,10 +1669,10 @@ mod tests {
                 ("It was 5 m³ in total and ive checked.", "It was 5 m³ in total and I've checked.")] {
                 assert_eq!(one(&on, l, s), want, "{s}");
             }
-            // slang with a few unknown words reads as foreign to the layers (a quarter), not to this rule: casual-real-dev row 2465 must stay fixed
-            let slang = "I wish boba feit looked cooler. I dont fw his helm.";
-            assert!(l.spell.foreign(slang), "the layers' own check calls it foreign");
-            assert_eq!(one(&on, l, slang), "I wish boba feit looked cooler. I don't fw his helm.", "row 2465");
+            // slang with a few unknown words is still English
+            let slang = "I wish grogu looked cooler. I dont fw his beskar.";
+            assert!(!l.spell.foreign(slang), "slang is no other language");
+            assert_eq!(one(&on, l, slang), "I wish grogu looked cooler. I don't fw his beskar.", "slang");
             // tied to the toggle "contractions" (the older rule): off there, off here
             use crate::rules::Sw;
             let src = "Hello there, im making a bot.";
@@ -1698,6 +1963,11 @@ the", "see `the the` here", "http://x.co/the the", "very very good", "no no no",
             let src = text(r, "src");
             let want: Vec<Edit> = serde_json::from_value(r["expected"].clone()).unwrap();
             assert_eq!(pre_edits(&all, &lang, &src), want, "pre: {src:?}");
+            seen += 1;
+        }
+        for r in rows["mend"].as_array().unwrap() {
+            let (src, e): (String, Edit) = (text(r, "src"), serde_json::from_value(r["edit"].clone()).unwrap());
+            assert_eq!(mend(&src, vec![e])[0].replacement, text(r, "expected"), "mend: {r}");
             seen += 1;
         }
         for r in rows["too"].as_array().unwrap() {

@@ -56,7 +56,9 @@ globalThis.NitpickyTagger = (() => {
       } else if (label.startsWith("$APPEND_")) {
         out.push([text, origin], [label.slice("$APPEND_".length), null]);
       } else if (label.startsWith("$REPLACE_")) {
-        out.push([label.slice("$REPLACE_".length), origin]);
+        // "rely the parents": the model adds "on" and also turns "the" into "on"; the added one is enough
+        const word = label.slice("$REPLACE_".length), last = out[out.length - 1];
+        out.push([last && last[0] === word && last[1] === null ? text : word, origin]);
       } else if (label === "$DELETE") {
         // dropped
       } else if (label.startsWith("$TRANSFORM_")) {

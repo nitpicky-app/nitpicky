@@ -2,7 +2,7 @@
 // The diffing and voice filters match nitpicky_model/edits.py; nitpicky_model/test_parity.py keeps them identical.
 // check() stays synchronous: it returns what's known and asks for the rest, and onUpdate fires as results arrive.
 globalThis.NitpickyLLM = (() => {
-  const MAX_SHARE = 0.3, MIN_ALLOWED = 6; // in characters, so three typos in six words don't count as a rewrite
+  const MAX_SHARE = 0.3, MIN_ALLOWED = 6, RESPELLED_TELL = 0.8; // in characters, so three typos in six words don't count as a rewrite
   const MAX_SENTENCE_CHARS = 1200; // ponytail: longer runs usually aren't sentences at all; split on commas if real text needs it
   const MAX_CACHED = 4000, RETRY_MS = 5000;
 
@@ -101,6 +101,23 @@ globalThis.NitpickyLLM = (() => {
     return similarity(o.toLowerCase(), n.toLowerCase()) >= 0.6 ? "Spelling or word form" : "Word choice";
   }
 
+  // edits.py's words_apart: an edit of several words, as many as before, with a word that only gets a capital or one the dictionary doesn't have (`known`),
+  // in parts: each such word alone, so the spelling layer has its say on it ("i cnat" -> "I could", "raning outsid" -> "running outside").
+  const wordsApart = (src, edits, known) => edits.flatMap((e) => {
+    const a = src.slice(e.start, e.end).split(" "), b = e.replacement.split(" ");
+    const same = (i) => a[i].toLowerCase() === b[i].toLowerCase() || (/^[a-z]*$/.test(a[i]) && !known(a[i]));
+    if (a.length !== b.length || a.length < 2 || [...a, ...b].includes("") || !a.some((_, i) => same(i))) return [e];
+    const out = [];
+    for (let at = e.start, i = 0, j; i < a.length; i = j) {
+      j = i + 1;
+      while (j < a.length && !same(i) && !same(j)) j++;
+      const old = a.slice(i, j).join(" "), replacement = b.slice(i, j).join(" ");
+      if (old !== replacement) out.push({ start: at, end: at + old.length, replacement });
+      at += old.length + 1;
+    }
+    return out;
+  });
+
   // keepSpacing: a run of whitespace matches any other (a tab, two spaces, an NBSP, a line break), so the writer's spacing is never
   // an edit and a fix next to it keeps it; only adding or dropping a space is. edits.py's span_edits.
   function spanEdits(src, hyp, keepSpacing = false) {
@@ -192,11 +209,17 @@ globalThis.NitpickyLLM = (() => {
       this.#move(out + this.text.slice(at), groups);
     }
     // [[start, end, rule]]: each change from the first text to the current one, with its rule
-    owners() { return diffGroups(this.src, this.text).map(([a, b, c, d]) => [a, b, (this.marks.find(([s, e]) => s <= d && c <= e) || [0, 0, DEFAULT_RULE])[2]]); }
+    owners() {
+      return diffGroups(this.src, this.text).map(([a, b, c, d]) => {
+        const at = (near) => this.marks.find(([s, e]) => s <= d + near && c <= e + near);
+        return [a, b, (at(0) || at(Number(c === d)) || [0, 0, DEFAULT_RULE])[2]];  // a word that goes leaves a space, which may be on the mark's other side
+      });
+    }
   }
   const NULL_TRACE = { step() {}, edits() {} };
-  // the rule of the first owner inside [start, end]: how a suggestion (a widened diff of the same texts) finds its rule
-  const ruleOf = (owners, start, end) => (owners || []).find(([a, b]) => start <= a && b <= end)?.[2] || DEFAULT_RULE;
+  // The rule of the first owner inside [start, end] (else of the first it overlaps: a word that goes takes the space before it or the one after): how a
+  // suggestion (a widened diff of the same texts) finds its rule.
+  const ruleOf = (owners, start, end) => ((owners || []).find(([a, b]) => start <= a && b <= end) || (owners || []).find(([a, b]) => start < b && a < end))?.[2] || DEFAULT_RULE;
 
   function distance(a, b) {
     let row = b.map((_, j) => j + 1);
@@ -218,7 +241,9 @@ globalThis.NitpickyLLM = (() => {
   };
   const addsTell = (old, next) => {
     const before = countMatches(TELLS, old);
-    return [...countMatches(TELLS, next)].some(([word, n]) => n > (before.get(word) || 0));
+    // "crutial" -> "crucial", "faciliate" -> "facilitate": the writer's own word, spelled right
+    const respelled = (tell) => (old.match(WORD) || []).some((w) => similarity(w.toLowerCase(), tell) >= RESPELLED_TELL);
+    return [...countMatches(TELLS, next)].some(([word, n]) => n > (before.get(word) || 0) && !respelled(word));
   };
   const lessOf = (pattern, old, next) => (next.match(pattern) || []).length < (old.match(pattern) || []).length;
   // A contraction that is really a misspelled sound-alike ("bring you're umbrella"): fixing it isn't formalizing.
@@ -243,7 +268,7 @@ globalThis.NitpickyLLM = (() => {
     // A compound's hyphen joins the same words, so "pet friendly" to "pet-friendly" isn't a new word.
     const a = old.toLowerCase().replace(/-/g, " ").match(WORD) || [], b = next.toLowerCase().replace(/-/g, " ").match(WORD) || [];
     const gone = a.filter((w) => !b.includes(w)), added = b.filter((w) => !a.includes(w));
-    const alone = (list, others) => list.some((w) => !GRAMMAR_WORDS.has(w) && !others.some((o) => similarity(w, o) >= SAME_WORD));
+    const alone = (list, others) => list.some((w) => !GRAMMAR_WORDS.has(w) && !others.some((o) => similarity(w, o) >= SAME_WORD || [...w].sort().join("") === [...o].sort().join("")));
     return alone(gone, added) || alone(added, gone);
   };
 
@@ -261,8 +286,8 @@ globalThis.NitpickyLLM = (() => {
   const slipMap = (o) => new Map(Object.entries(o).flatMap(([fix, slips]) => slips.split(" ").map((s) => [s, fix])));
   const NEGATIVE_SLIPS = slipMap({
     "doesn't": "doenst doent donest donst doesnnt doesntt doestn deosnt", "don't": "dontt donnt dotn dnot", "didn't": "didnnt ddint dindt didtn dinnt",
-    "isn't": "isint isnnt isntt", "wasn't": "wasent wasnnt wansnt wasntt", "wouldn't": "woudnt woudlnt wouldent woulnt woulndt wouldnnt",
-    "couldn't": "coudnt coudlnt couldent coulnt coulndt couldnnt", "shouldn't": "shoudnt shoudlnt shouldent shoulnt shoulndt shouldnnt", "haven't": "havennt havet",
+    "isn't": "isint isnnt isntt", "wasn't": "wasent wasnnt wansnt wasntt", "wouldn't": "woudnt woudlnt wouldent woulnt woulndt wouldnnt wudnt wuldnt wouldt woudent",
+    "couldn't": "coudnt coudlnt couldent coulnt coulndt couldnnt cudnt culdnt couldt coudent", "shouldn't": "shoudnt shoudlnt shouldent shoulnt shoulndt shouldnnt shudnt shuldnt shouldt shoudent", "haven't": "havennt havet",
     "hasn't": "hasent hasnnt", "aren't": "arennt", "can't": "cannt", "cannot": "canot cannnot cannont cannott", "do not": "donot donnot",
     "does not": "doesnot dosenot", "did not": "didnot", "is not": "isnot", "are not": "arenot", "was not": "wasnot", "were not": "werenot", "could not": "couldnot",
     "would not": "wouldnot", "should not": "shouldnot", "must not": "mustnot", "has not": "hasnot", "have not": "havenot", "had not": "hadnot" });
@@ -280,9 +305,12 @@ globalThis.NitpickyLLM = (() => {
   // How many of the negations b adds respell a word of a that is no verb on its own ("dotn" -> "don't", "wasent" -> "wasn't"): a negative
   // contraction whose letters are all in the gone words ("shoul dn't" too). "does" -> "doesn't" is no respelling: the gone word is a verb that n't makes negative.
   const respelledNegatives = (a, b) => {
-    const letters = a.filter((w) => !b.includes(w) && !VERBS.has(w)).join("");
-    return b.filter((w) => !a.includes(w) && negations(w) && (w.endsWith("n't") || w === "cannot") && [...w].every((c) => c === "'" || letters.includes(c))).length;
+    const gone = a.filter((w) => !b.includes(w)), letters = gone.filter((w) => !VERBS.has(w)).join("");
+    return b.filter((w) => !a.includes(w) && negations(w) && (w.endsWith("n't") || w === "cannot" ? [...w].every((c) => c === "'" || letters.includes(c)) : gone.some((x) => nearNegative(x, w)))).length;
   };
+  // "nobdy" is a slip of "nobody", "nevr" of "never", "nto" of "not": the same n, one letter off (two swapped count as one). Not "ever", nor "now" -> "no".
+  const nearNegative = (x, word) => x[0] === "n" && word[0] === "n" && ([...x].sort().join("") === [...word].sort().join("") ||
+    (x.length >= 4 && word.length >= 4 && distance([...x], [...word]) === 1));
   // No negation added or taken away. Kept: a respelled negative ("dosent" -> "doesn't"), an edit that only moves spaces or marks ("nolonger" ->
   // "no longer"), no -> know, "than never before" -> "than ever before", and a repeated negation word that goes ("no severe no consequences").
   const STAY = wordSet("stay stays stayed staying");
@@ -297,6 +325,7 @@ globalThis.NitpickyLLM = (() => {
     const lost = negations(old) - negations(next);
     return !lost || (lost < 0 && -lost === respelledNegatives(a, b)) || (a.includes("no") && b.includes("know") && lost === count(a, "no") - count(b, "no")) ||
       (lost === 1 && a.includes("never") && b.includes("ever") && [...before, ...a.slice(0, a.indexOf("never"))].at(-1) === "than") ||
+      (lost === 1 && a.includes("nothing") && b.includes("anything") && [...before, ...a].slice(-5, -1).some((w) => negations(w))) ||  // "didn't do nothing" -> "didn't do anything"
       (lost > 0 && !b.length && a.every((w) => !negations(w) || before.slice(-3).includes(w)));
   }
 
@@ -430,14 +459,16 @@ globalThis.NitpickyLLM = (() => {
     return distance(srcChars, Array.from(hyp.trim().replace(/\s+/g, " "))) > Math.max(MIN_ALLOWED, MAX_SHARE * srcChars.length);
   };
 
-  const TABLE_RULES = ["phrases", "name-capitals", "contractions-missing-apostrophe"];  // rules-new.js's closed tables of fixes: no word of them is the model's own idea
+  const TABLE_RULES = ["phrases", "name-capitals", "contractions-missing-apostrophe", "overreg"], RESPELLS = ["spelling", "dialect", "overreg", "phrases"];  // rules-new.js's closed tables of fixes: no word of them is the model's own idea
 
   // Span edits that pass the voice filters. An output that changes too much is dropped entirely.
   // Each carries `rule`, the rules.json id of the layer that made it: `owners` is Trace.owners() of the steps from src to hyp (none: the grammar model's).
   function suggestions(src, hyp, R, owners) {
-    const out = hyp.trim();
-    if (changesTooMuch(src, out, R)) return [];
-    return spanEdits(src, out, true).map((e) => ({ ...e, rule: ruleOf(owners, e.start, e.end) })).filter((e) => {
+    const out = hyp.trim(), tooMuch = changesTooMuch(src, out, R);
+    if (tooMuch && !(owners || []).some((o) => o[2] === "phrases")) return [];  // only the table's own fixes stand ("explain me this")
+    const ruled = (e) => ({ ...e, rule: ruleOf(owners, e.start, e.end) });
+    const passes = (e) => {
+      if (tooMuch && e.rule !== "phrases") return false;
       const old = src.slice(e.start, e.end);
       // A respelling ("That;s" -> "That's", "shoul dn't" -> "shouldn't") passes the formalizing and word-swap filters
       // rules "ai-words", "formal-tone", "word-swaps"
@@ -445,8 +476,46 @@ globalThis.NitpickyLLM = (() => {
       // a word that isn't one is no tense
       return !(on(R, "ai-words") && addsTell(old, e.replacement)) && (TABLE_RULES.includes(e.rule) || globalThis.NitpickyRulesNew?.respelled(old, e.replacement, R)
         || (!(on(R, "formal-tone") && formalizes(old, e.replacement)) && !(on(R, "word-swaps") && swapsWords(old, e.replacement))))
-        && keepsMeaning(src, e.start, old, e.replacement)
-        && (e.rule === "spelling" || e.rule === "dialect" || !movesTense(src, e.start, e.end, e.replacement));
+        && (e.rule === "phrases" || keepsMeaning(src, e.start, old, e.replacement))  // the table's "duznt" is "doesn't"
+        && (RESPELLS.includes(e.rule) || !movesTense(src, e.start, e.end, e.replacement));
+    };
+    // side-by-side fixes that don't pass together are judged one by one: one risky word doesn't cost the typos beside it their fixes
+    return spanEdits(src, out, true).map(ruled).reduce((list, e) => moved(src, list, e), []).flatMap((e) => passes(e) ? [e] : wordByWord(src, e).map(ruled).filter(passes));
+  }
+
+  // `e` after `list`; a word the table moved ("explain me this" -> "explain this to me") is one fix, not one half that takes it away and one that puts it back.
+  function moved(src, list, e) {
+    const last = list.at(-1), has = (x, words) => ` ${x.replacement.toLowerCase()} `.includes(` ${words.toLowerCase()} `);
+    const gone = (x) => !x.replacement.trim() && x.end > x.start ? src.slice(x.start, x.end).trim() : null;
+    if (last?.rule !== "phrases" || e.rule !== "phrases" || !((gone(e) !== null && has(last, gone(e))) || (gone(last) !== null && has(e, gone(last))))) return [...list, e];
+    let replacement = last.replacement + src.slice(last.end, e.start) + e.replacement, end = e.end;
+    if (replacement.endsWith(" ") && src[end - 1] === " ") { replacement = replacement.slice(0, -1); end--; }
+    return [...list.slice(0, -1), { ...last, end, replacement, reason: reason(src.slice(last.start, end), replacement) }];
+  }
+
+  // An edit of several words into as many, as one edit per changed word; none if it isn't one.
+  // The words of an edit beside their replacements ("recieves everyday" -> "receives every day": a word may split in two, or two may join); none if they don't pair up.
+  function paired(a, b) {
+    const joins = (two, one) => two.length === 2 && lower(two.join("")) === lower(one);
+    const out = [];
+    let i = 0, j = 0;
+    while (i < a.length && j < b.length) {
+      const [m, n] = joins(b.slice(j, j + 2), a[i]) ? [1, 2] : joins(a.slice(i, i + 2), b[j]) ? [2, 1] : [1, 1];
+      out.push([a.slice(i, i + m).join(" "), b.slice(j, j + n).join(" ")]);
+      i += m;
+      j += n;
+    }
+    return i === a.length && j === b.length ? out : [];
+  }
+
+  function wordByWord(src, e) {
+    const a = src.slice(e.start, e.end).split(" "), b = e.replacement.split(" ");
+    if (a.length < 2 || [...a, ...b].includes("") || a.some((w) => lower(w) === "dn't")) return [];  // "shoul dn't" is one word
+    let at = e.start;
+    return paired(a, b).flatMap(([x, y]) => {
+      const start = at;
+      at += x.length + 1;
+      return x === y ? [] : [{ ...e, start, end: at - 1, replacement: y, reason: reason(x, y) }];
     });
   }
 
@@ -933,7 +1002,7 @@ globalThis.NitpickyLLM = (() => {
   // On while the desktop app's chosen model is its 12B (NitpickyEngine below).
   const setCareful = (on) => { api.careful = !!on; dropCareful(); careful.again = null; };
 
-  return Object.assign(api, { keyOf, check, warnOnce, setCareful, checkNow, status, starting, reset, spanEdits, suggestions, misspelledNegative, Trace, NULL_TRACE, ruleOf, describe, reason, diffGroups, sentencesOf, changedRanges, matchingBlocks, tells: globalThis.NITPICKY_TELLS, grammarWords: GRAMMAR_WORDS });
+  return Object.assign(api, { keyOf, check, warnOnce, setCareful, checkNow, status, starting, reset, spanEdits, wordsApart, suggestions, misspelledNegative, Trace, NULL_TRACE, ruleOf, describe, reason, diffGroups, sentencesOf, changedRanges, matchingBlocks, tells: globalThis.NITPICKY_TELLS, grammarWords: GRAMMAR_WORDS });
 })();
 
 // What the interface talks to: the model, while the desktop app is present (it checks with its own chosen model, whatever this browser has) or

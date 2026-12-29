@@ -2036,7 +2036,7 @@ mod tests {
             ("Ctrl+", "isn't a key combination"),
             ("N", "needs Ctrl, Alt or the Windows key"),
             ("Shift+K", "needs Ctrl, Alt or the Windows key"),
-            ("Ctrl+Shift+Alt+N", "the same"),
+            ("Ctrl+Shift+Alt+Enter", "the same"),
             // What apps already use: copy, paste, undo, save, find, print, a new window; Alt+F opens a File menu.
             ("Ctrl+C", "apps already use"),
             ("Ctrl+V", "apps already use"),
@@ -2044,13 +2044,14 @@ mod tests {
             ("Ctrl+S", "apps already use"),
             ("Ctrl+N", "apps already use"),
             ("Alt+F", "apps already use"),
+            ("Ctrl+Shift+N", "private window"),
         ] {
             let new = Settings { check_shortcut: keys.into(), never: vec!["slack.exe".into()], ..app.settings() };
             let why = app.save_settings(&path, new, |_| panic!("registered a refused shortcut")).unwrap_err();
             assert!(why.contains(reason) && (why.contains(keys) || reason == "the same"), "{keys}: {why}");
         }
         // With a second modifier they are free; the default stays allowed.
-        for keys in ["Ctrl+Shift+C", "Ctrl+Alt+V", "Ctrl+Shift+N"] {
+        for keys in ["Ctrl+Shift+C", "Ctrl+Alt+V", "Ctrl+Alt+Enter"] {
             assert_eq!(crate::shortcut::refused(&Settings { check_shortcut: keys.into(), ..Settings::default() }), None, "{keys}");
         }
         assert!(!path.exists(), "a refused change was saved");

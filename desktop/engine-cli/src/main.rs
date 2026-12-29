@@ -192,6 +192,8 @@ fn spell(data: &str, out_path: &str, input_path: &str, tier: Option<&String>) {
         words: Vec<String>,
         keysmash: String,
         #[serde(default)]
+        known: bool,
+        #[serde(default)]
         pf: Pf,
         /// Python's keep probabilities: (candidate sentence, word start, probability)
         #[serde(default)]
@@ -212,8 +214,9 @@ fn spell(data: &str, out_path: &str, input_path: &str, tier: Option<&String>) {
         sp_same: Vec<(String, String)>,
     }
     let tier = if tier.is_some_and(|t| t == "browser") { nitpicky_engine::spell::Tier::Browser } else { nitpicky_engine::spell::Tier::Desktop };
-    let spell = nitpicky_engine::Spell::try_load_for(&read_json(data), tier).unwrap_or_else(|e| fail(&e));
+    let mut spell = nitpicky_engine::Spell::try_load_for(&read_json(data), tier).unwrap_or_else(|e| fail(&e));
     let input: Input = serde_json::from_value(read_json(input_path)).unwrap_or_else(|e| fail(&format!("{input_path}: {e}")));
+    spell.reread_known = input.known;
     let context = |s: &str| {
         let l = &input.labels[s];
         nitpicky_engine::spell::Context { words: &l.words, top: &l.first, label2id: &input.label2id }
@@ -237,13 +240,13 @@ fn spell(data: &str, out_path: &str, input_path: &str, tier: Option<&String>) {
         let doc = spell.document_of(&sents.join(" "));
         for s in sents {
             for (d, guard) in [(None, false), (Some(&doc), false), (Some(&doc), true)] {
-                out.push(spell.edits_keep(s, &[], d, guard, Some(&context(s)), if rerank { Some(&mut keep) } else { None }).unwrap_or_else(|e| fail(&e)));
+                out.push(spell.edits_keep(s, &[], d, guard, Some(&context(s)), if rerank { Some(&mut keep) } else { None }, true).unwrap_or_else(|e| fail(&e)));
             }
         }
         for s in sents {
             let repeated: Vec<(String, bool)> = spell.document_of(s).counts.into_keys().filter(|w| doc.counts.get(w).is_some_and(|&n| n > 1))
                 .map(|w| { let capitalized = doc.capitalized.contains(&w); (w, capitalized) }).collect();
-            via_engine.push(spell.edits_keep(s, &[], Some(&spell.doc_of(s, &repeated)), true, Some(&context(s)), if rerank { Some(&mut keep) } else { None })
+            via_engine.push(spell.edits_keep(s, &[], Some(&spell.doc_of(s, &repeated)), true, Some(&context(s)), if rerank { Some(&mut keep) } else { None }, true)
                 .unwrap_or_else(|e| fail(&e)));
         }
     }

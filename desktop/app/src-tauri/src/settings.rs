@@ -339,8 +339,8 @@ impl Default for Settings {
             check_new_apps: true,
             apps_on: vec![],
             boxes: vec![],
-            check_shortcut: "Ctrl+Shift+N".into(),
-            pause_shortcut: "Ctrl+Shift+Alt+N".into(),
+            check_shortcut: "Ctrl+Alt+Enter".into(),
+            pause_shortcut: "Ctrl+Shift+Alt+Enter".into(),
             accept_shortcut: "Alt+Enter".into(),
             grammar_dir: local_dir().join("grammar"),
             model_dir: local_dir().join("models"),
@@ -490,6 +490,12 @@ fn parse(text: &str) -> Result<(Settings, Option<String>), String> {
         // The 1.7B itself is gone, so even a chosen one is the 2B.
         if fields.get("rewriter") == Some(&"1.7b".into()) || ["4b"].iter().any(|r| fields.get("rewriter") == Some(&(*r).into())) && fields.get("rewriter_chosen") != Some(&true.into()) {
             fields.insert("rewriter".into(), "2b".into());
+        }
+        // Ctrl+Shift+N was once the default; it is the browsers' private window.
+        for (key, old) in [("check_shortcut", "Ctrl+Shift+N"), ("pause_shortcut", "Ctrl+Shift+Alt+N")] {
+            if fields.get(key) == Some(&old.into()) {
+                fields.remove(key);
+            }
         }
         // Rule toggles: only known ids and non-defaults are kept; anything that isn't an object of bools is no overrides (never a bad file).
         if let Some(rules) = fields.get("rules") {
@@ -887,6 +893,13 @@ mod tests {
         assert_eq!(parse(r#"{"rewriter": "2b"}"#).unwrap().0.rewriter, "2b");
         // A file from before the switch says "thorough_rewrites": false only because that was the default: best of 4 now.
         assert!(!parse(r#"{"thorough_rewrites": false}"#).unwrap().0.fast_rewrites);
+    }
+
+    #[test]
+    fn the_old_default_shortcuts_become_the_new_ones() {
+        let s = parse(r#"{"check_shortcut": "Ctrl+Shift+N", "pause_shortcut": "Ctrl+Shift+Alt+N"}"#).unwrap().0;
+        assert_eq!((s.check_shortcut.as_str(), s.pause_shortcut.as_str()), ("Ctrl+Alt+Enter", "Ctrl+Shift+Alt+Enter"));
+        assert_eq!(parse(r#"{"check_shortcut": "Ctrl+Alt+K"}"#).unwrap().0.check_shortcut, "Ctrl+Alt+K");
     }
 
     #[test]

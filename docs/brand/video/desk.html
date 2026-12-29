@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stage</title>
+<style>
+  html { background: #b9d9e0; transition: background-color .5s ease; }
+  html.offline { background: #1b1a17; }
+  body { margin: 0; overflow: hidden; }
+  /* A drawn Notepad. Only the frames below are Nitpicky's. */
+  #win { position: absolute; left: 4.6vw; top: 12.3vw; width: 90.8vw; height: 41.7vw; border-radius: 1vw; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px rgba(27,26,23,.2), 0 1.8vw 3.4vw -2.2vw rgba(27,26,23,.55); font: 1.5vw "Segoe UI", sans-serif; color: #1b1a17; cursor: default; }
+  #tabs { display: flex; align-items: flex-end; height: 4.6vw; background: #e8ecef; }
+  #tabs b { display: flex; align-items: center; gap: 1vw; height: 3.8vw; margin-left: .9vw; padding: 0 5vw 0 1.4vw; border-radius: .8vw .8vw 0 0; background: #fafbfc; font-weight: 400; }
+  #tabs img { width: 1.6vw; height: 1.6vw; }
+  #tabs span { margin-left: auto; display: flex; height: 100%; }
+  #tabs svg { width: 5vw; height: 4.4vw; padding: 1.5vw 1.8vw; box-sizing: border-box; stroke: #1b1a17; fill: none; stroke-width: 1; }
+  #menu { display: flex; gap: 2.6vw; align-items: center; height: 3.4vw; padding: 0 2.2vw; background: #fafbfc; border-bottom: 1px solid #e6e8ea; }
+  #text { height: 33.7vw; box-sizing: border-box; padding: 1.7vw 2.6vw; font: 2.45vw/1.6 "Segoe UI", sans-serif; white-space: pre-wrap; }
+  #end { display: inline-block; width: 1.5px; height: 1.25em; margin-right: -1.5px; vertical-align: -.25em; background: #1b1a17; animation: blink 1.06s steps(1) infinite; }
+  #end.busy { animation: none; }
+  @keyframes blink { 50% { opacity: 0; } }
+  #wifi { position: absolute; right: 4.6vw; top: 4.1vw; display: flex; align-items: center; gap: 1.1vw; height: 4.8vw; padding: 0 1.1vw 0 1.6vw; border-radius: 1vw; background: #fffdf9; box-shadow: 0 0 0 1px rgba(27,26,23,.18); color: #1b1a17; font: 600 1.75vw "Segoe UI", sans-serif; opacity: 0; transition: opacity .25s ease; }
+  #wifi.shown { opacity: 1; }
+  #wifi svg { width: 2.3vw; height: 2.3vw; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  #wifi i { position: relative; width: 4.2vw; height: 2.3vw; border-radius: 2vw; background: #1f5d6b; transition: background-color .2s ease; }
+  #wifi i::after { content: ""; position: absolute; top: .35vw; left: 2.25vw; width: 1.6vw; height: 1.6vw; border-radius: 50%; background: #fff; transition: left .2s ease; }
+  .offline #wifi i { background: #8d8676; } .offline #wifi i::after { left: .35vw; }
+  #wifi path.off { opacity: 0; } .offline #wifi path.off { opacity: 1; }
+  iframe { position: absolute; border: 0; background: transparent; color-scheme: light; }
+  #overlay { inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  /* the windows are only as large as what is in them, which would cut their shadows off: these are drawn here instead */
+  #pill { filter: drop-shadow(0 2px 4px rgba(40,30,10,.28)); transition: filter .2s ease; }
+  #pill.dim { filter: drop-shadow(0 0 0 rgba(40,30,10,0)); }
+  #card { transition: filter .12s ease; filter: drop-shadow(0 0 0 rgba(40,30,10,0)); width: 336px; height: 10px; visibility: hidden; }
+  #card.open { filter: drop-shadow(0 7px 12px rgba(40,30,10,.24)); }
+</style>
+</head>
+<body>
+<div id="wifi" data-hand><svg viewBox="0 0 24 24"><path d="M2.5 9.5a14 14 0 0 1 19 0M6 13.2a9 9 0 0 1 12 0M9.4 16.8a4 4 0 0 1 5.2 0M12 20v.01"/><path class="off" d="M4 3l16 18"/></svg><span id="net">Wi-Fi on</span><i></i></div>
+<div id="win">
+  <div id="tabs"><b><svg viewBox="0 0 16 16" style="width:1.7vw;height:1.7vw;padding:0;stroke:#1f5d6b;stroke-width:1.3"><path d="M3 1.7h7l3 3v9.6H3zM5.5 7h5M5.5 9.5h5M5.5 12h3"/></svg>plants.txt</b><span><svg viewBox="0 0 10 10" preserveAspectRatio="xMidYMid meet"><path d="M0 5h10"/></svg><svg viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z"/></svg><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></span></div>
+  <div id="menu"><span>File</span><span>Edit</span><span>View</span></div>
+  <div id="text" data-text></div>
+</div>
+<iframe id="overlay" src="/app/overlay.html"></iframe>
+<iframe id="pill" src="/app/pill.html"></iframe>
+<iframe id="card" src="/app/card.html"></iframe>
+<script>
+  // Stands in for the app's Rust side: what it reads from the text box, where it puts its windows (place.rs), and what the buttons ask it.
+  const $ = (id) => document.getElementById(id), W = innerWidth, H = innerHeight;
+  var text = "", list = [], open = null, id = 0;
+  const box = $("text"), pill = $("pill"), card = $("card");
+  function put(next, typing) {
+    text = next;
+    box.textContent = text;
+    box.insertAdjacentHTML("beforeend", `<span id="end"${typing ? ' class="busy"' : ""}></span>`);
+    draw();
+    pill.classList.toggle("dim", !!typing);  // it goes half transparent while you type, and a shadow would show through it
+    if (typing) tell(pill, "update", { items: list, status: "Done", typing: true });
+  }
+  const tell = (frame, event, payload) => frame.contentWindow.tell(event, payload);
+  function rects(start, end) {
+    const r = document.createRange();
+    r.setStart(box.firstChild, start); r.setEnd(box.firstChild, end);
+    return [...r.getClientRects()].map((q) => { const font = parseFloat(getComputedStyle(box).fontSize), h = font * 1.33; return { x: q.x, y: q.y + (q.height - h) / 2, w: q.width, h }; });
+  }
+  const draw = (settle = null) => tell($("overlay"), "underlines", { marks: list.map((s) => ({ original: text.slice(s.start, s.end), replacement: s.replacement, kind: s.type, segs: rects(s.start, s.end) })), settle });
+  function check(settle = null) {
+    list = structuredClone(answers[text] ?? []).map((s) => ({ ...s, id: ++id, kind: s.type }));
+    draw(settle);
+    pill.classList.remove("dim");
+    tell(pill, "update", { items: list, status: "Done", typing: false });
+    place();
+  }
+  function place() { // place.rs: 96 px with a count, 62 without, 8 px inside the box's corner
+    const r = $("win").getBoundingClientRect(), w = list.length ? 96 : 62;
+    Object.assign(pill.style, { width: w + "px", height: "30px", left: r.right - 8 - w + "px", top: r.bottom - 8 - 30 + "px" });
+  }
+  box.addEventListener("click", (e) => {
+    const s = list.find((s) => rects(s.start, s.end).some((r) => e.clientX >= r.x && e.clientX <= r.x + r.w && e.clientY >= r.y - 6 && e.clientY <= r.y + r.h + 6));
+    if (!s) return;
+    open = s;
+    tell(card, "card-open", { id: s.id, original: text.slice(s.start, s.end), replacement: s.replacement, reason: s.reason, kind: s.type, rule: s.rule, sentence: text, index: list.indexOf(s) + 1, total: list.length, how: "Click" });
+  });
+  var asked = (cmd, args) => {
+    if (cmd === "card_layout" && open) {
+      const r = rects(open.start, open.end)[0], below = r.y + r.h + 8 - 4;
+      const x = Math.max(0, Math.min(r.x - 8, W - 336));
+      Object.assign(card.style, { height: args.height + "px", left: x + "px", top: below + "px", visibility: "visible" });
+      setTimeout(() => card.classList.add("open"), 130);  // once it has faded in: a shadow would show through it before
+      tell(card, "card-shown", { x: r.x + r.w / 2 - x, y: 4 });
+    }
+    if (cmd === "report_facts") return { model: "standard", version: "0.2.0" };
+    if (cmd === "accept") {
+      const s = open;
+      put(text.slice(0, s.start) + s.replacement + text.slice(s.end));
+      check(rects(s.start, s.start + s.replacement.length));
+    }
+    if (cmd === "card_close" || cmd === "accept") card.classList.remove("open");
+    if (cmd === "card_close") tell(card, "card-close");
+    if (cmd === "card_hidden") { card.style.visibility = "hidden"; open = null; }
+  };
+  $("wifi").addEventListener("click", () => { document.documentElement.classList.add("offline"); $("net").textContent = "Wi-Fi off"; });
+  const center = (r) => [r.x + r.width / 2, r.y + r.height / 2];
+  function at(where, what) {
+    if (where === "word") { const i = text.indexOf(what), r = rects(i, i + what.length)[0]; return [r.x + r.w / 2, r.y + r.h / 2]; }
+    if (where === "page") return center(document.querySelector(what).getBoundingClientRect());
+    const e = card.style.visibility === "visible" && card.contentDocument.querySelector(what), f = card.getBoundingClientRect();
+    if (!e) return null;
+    const [x, y] = center(e.getBoundingClientRect());
+    return [f.x + x, f.y + y];
+  }
+</script>
+</body>
+</html>

@@ -14,8 +14,24 @@
 globalThis.NitpickySpell = (() => {
   const LETTERS = "abcdefghijklmnopqrstuvwxyz";
   const QUOTES = ["\"", "'", "\u201c", "\u201d", "\u2018", "\u2019"];  // easy_merge.QUOTES
+  // shared/words.json (python -m nitpicky_model.export_dialect copies it here), lists of words:
+  //   english          everyday words no neighbouring language writes the same way: they say a message is English (foreign)
+  //   other_languages  everyday words of other languages that are no English word: two of them, a quarter of the words, and the text is not English
+  //   slang            everyday online words the dictionary doesn't have: nobody who types "smol" or "rlly" means "symbol" or "ally" (added to spelling.json's chat list)
+  //   listed_off       entries of the misspelling list that are words of their own, names, or slips of something else ("eles": "else")
+  //   short_words      the one- and two-letter words a run-together word may hold ("alot"), and not "rd" or "es"
+  //   names            names everybody writes: days, months, places, languages, holidays and the big apps. The dictionary's other names are never offered as a fix
+  //   names_follow     a capitalized word after these is one of `names` or like them, rarely a person
+  // BEGIN words table
+  const WORDS_JSON = `{"english":"i see live get go would should could just please need want know think time day today tonight who why there here been not does from about because like good was were them him yes but call tell some is the you my we to and for of it this he she have with your what are that can how did will our they his her when where im dont cant its ive","other_languages":"que el la los las una por para con es esta estoy muy hoy del pero como gracias gusta nada hacer donde soy je elle nous vous est sont pas les des du et avec ce cette mais au aux dans qui va suis merci soir fait che di della sono gli ci mio bene oggi ich wir das der dem ist sind nicht und ein eine mit auf heute morgen wie habe ik het een niet naar dat voor hoe zijn wij gaan voce nao uma muito eu amanha jeg det ikke hvor jag och att inte en saya tidak apa yang itu ako ang nie jest sie dobro bir hai kya nahi mujhe","slang":"wknd wknds mtg mtgs pkt pkts rcpt rcpts brkt brkts hdr hdrs tankless overbake overbakes overbaked overbaking overmix overmixed overmixing counterpush brooming inviable lordy pleco plecos qotsa otw cringey usb cpu gpu ceo diy govt sec secs amt pto eow eod coed tues weds atm ram cod stan boi gurl coz cus mofo sis collab collabs cutie kdrama cdrama okey yeh naw alr kys hru whew hehe heh glhf wth wtaf ez broo plss wdym presh poggers def deff bday bdays wya ong broski bussin sadge monkas gow gowr gtav botw totk boutta shoulda coulda woulda soz abt sesh afk goated finna vibin vibing cringy yummers sponcon oomf genz shrooms butthole hella heckin pupper smol thicc wifey purty stans mutuals gyatt fanum icks babygirl unalive unalived weeb husbando lofi rager appt yayy rlly thurs aight yall hrs soo nite tonite nopal nopales scrivening scrivener","listed_off":"frome cmo efel missen mohammedans muhammadan unplease casion aircrafts thn holliday torpedos embargos funguses villify clas blessure gya halp dum wiew larg tje eles unoperational unconfortability disparingly leibnitz cxan nestin dyas","short_words":"a i am an as at be by do go he hi if in is it me my no of oh ok on or so to up us we","names":"Monday Tuesday Wednesday Thursday Friday Saturday Sunday January February April June July August September October November December America Canada Mexico Brazil Argentina Colombia Peru Chile Venezuela Cuba Jamaica England Britain Scotland Ireland Wales France Germany Spain Italy Portugal Netherlands Belgium Switzerland Austria Poland Sweden Norway Denmark Finland Iceland Greece Hungary Romania Bulgaria Croatia Serbia Ukraine Russia Israel Palestine Jordan Lebanon Syria Iraq Iran Yemen Kuwait Qatar Bahrain Oman Egypt Morocco Tunisia Algeria Libya Sudan Somalia Ethiopia Kenya Uganda Tanzania Nigeria Ghana Zimbabwe India Pakistan Bangladesh Afghanistan Nepal China Japan Korea Taiwan Vietnam Thailand Malaysia Singapore Indonesia Philippines Cambodia Australia Europe Africa Asia Antarctica London Paris Berlin Munich Madrid Barcelona Rome Milan Venice Vienna Amsterdam Brussels Dublin Edinburgh Glasgow Manchester Liverpool Birmingham Moscow Istanbul Athens Lisbon Prague Budapest Warsaw Stockholm Copenhagen Tokyo Beijing Shanghai Bangkok Mumbai Delhi Dubai Cairo Jerusalem Sydney Melbourne Toronto Vancouver Montreal Chicago Boston Houston Dallas Seattle Philadelphia Atlanta Denver Detroit Miami Orlando Minneapolis Pittsburgh Cincinnati Hollywood Brooklyn Manhattan California Florida Texas Arizona Nevada Oregon Washington Colorado Michigan Illinois Ohio Pennsylvania Massachusetts Connecticut Virginia Carolina Tennessee Kentucky Louisiana Mississippi Alabama Arkansas Oklahoma Missouri Minnesota Wisconsin Nebraska Kansas Montana Wyoming Hawaii Alaska Maryland Delaware English Spanish French German Italian Chinese Japanese Korean Portuguese Russian Arabic American British Canadian Mexican Australian Indian African European Asian Irish Scottish Turkish Greek Dutch Swedish Norwegian Danish Finnish Brazilian Egyptian Pakistani Filipino Vietnamese Indonesian Hindi Latin Christian Christians Christianity Muslim Muslims Islam Islamic Jewish Catholic Buddhist Hindu Bible Jesus Christ Google YouTube Facebook Instagram Netflix Amazon Twitter WhatsApp Snapchat Spotify Microsoft Android Samsung PlayStation Nintendo Pokemon Minecraft Fortnite Roblox Disney Walmart Starbucks McDonald's Uber Tesla Toyota Mercedes Wikipedia Reddit iPhone iPad Christmas Halloween Thanksgiving Easter Ramadan Valentine's Shakespeare Einstein","names_follow":"in on speak speaks every until visit visited visiting"}`;
+  // END words table
+  const LISTS = Object.fromEntries(Object.entries(JSON.parse(WORDS_JSON)).map(([k, list]) => [k, new Set(list.split(" "))]));
+  const isListed = (list, w) => LISTS[list].has(w.toLowerCase());
+  const NAME_OF = new Map([...LISTS.names].map((n) => [n.toLowerCase().replaceAll("'", ""), n]));  // the names by their key
+
   let words = null, lower = null, counts = null, pairs = null, misspellings = null, S = null, informal = null;
   let F = {}, chat = new Set(), channel = null, lexicon = null, buckets = null, masks = null;
+  let rereadKnown = false;  // the second reading (lookAlikes) takes dictionary words in mid-sentence too: on for Light, which has no masked-LM check for them
   let SP = new Set(), BF = {}, spCommon = 10, spForeignMin = 2, foreignLast = null, USE = {}, listed = new Map(), minedFixes = new Map();
   // Rule toggles (rules.js): `R` is the writer's override map, passed down from NitpickyGrammar.correct; none = the rules as shipped.
   const on = (R, id) => globalThis.NitpickyRules.on(R, id);
@@ -25,11 +41,11 @@ globalThis.NitpickySpell = (() => {
     lower = new Set(doc.words.map((w) => w.toLowerCase()));
     counts = new Map(Object.entries(doc.counts));
     pairs = new Map(Object.entries(doc.pairs));
-    misspellings = new Set(doc.misspellings);
+    misspellings = new Set(doc.misspellings.filter((w) => !LISTS.listed_off.has(w)));
     S = doc.settings;
     informal = new Set(doc.informal);
     F = doc.flags || {};
-    chat = new Set(doc.chat || []);
+    chat = new Set([...(doc.chat || []), ...LISTS.slang]);
     const parts = tier === "desk" ? doc.sp : doc.sp_browser;
     SP = new Set(Object.keys(parts || {}).filter((p) => parts[p]));
     spCommon = doc.sp_common ?? 10;
@@ -53,6 +69,7 @@ globalThis.NitpickySpell = (() => {
         if (!lexicon.has(key)) { lexicon.set(key, []); (buckets[key.length] ||= []).push(key); }
         lexicon.get(key).push(w);
       }
+      for (const name of LISTS.names) counts.set(name, count(name.toLowerCase()));
       masks = buckets.map((keys) => keys && Int32Array.from(keys, letterMask));
     }
   }
@@ -120,7 +137,8 @@ globalThis.NitpickySpell = (() => {
     const options = [];
     for (let i = 1; i < word.length; i++) {
       const a = word.slice(0, i), b = word.slice(i);
-      if (known(a) && known(b) && (a.length > 1 || "aAI".includes(word[0])) && (b.length > 1 || "aAI".includes(b))) options.push([a, b]);
+      const half = (s) => known(s) && (s.length > 2 || isListed("short_words", s));
+      if (half(a) && half(b)) options.push([a, b]);
     }
     if (!options.length) return null;
     // Python: max by (the rarer half's count, the pair itself) — ties go to the later pair in string order.
@@ -141,8 +159,15 @@ globalThis.NitpickySpell = (() => {
     const title = capital && (!on(R, "names") || SP.has("listed_caps") && misspellings.has(word.toLowerCase()));
     const opens = capital && !title && start && SP.has("starts") && word.length > 3;
     if (irregular(word, R)) return null;
+    const name = capital && nearName(word, left);
+    if (name) return { words: [name], sure: true };
     if (!isAlpha(word) || known(word) || word.length < 3 || !(isLower(word) || title || opens) || informal.has(word)) return null;
     if (F.skip && on(R, "chat-words") && (chat.has(word.toLowerCase()) || /(.)\1\1$/.test(word))) return null;  // "yasss", "sooo": drawn out on purpose
+    // "partys", "bodys", "marryed": a y after a consonant
+    for (const [end, right] of [["ys", "ies"], ["yed", "ied"]]) {
+      const stem = word.slice(0, -end.length);
+      if (word.endsWith(end) && stem.length > 1 && !/[aeiou]$/.test(stem) && lower.has((stem + right).toLowerCase()) && lower.has(`${stem}y`.toLowerCase())) return { words: [stem + right], sure: true };
+    }
     const w = word.toLowerCase();
     if (mined(w)) return { words: [sameCase(word, mined(w))], sure: true };
     left = left.toLowerCase();
@@ -156,12 +181,12 @@ globalThis.NitpickySpell = (() => {
     const viaChannel = F.channel && on(R, "channel"), withContext = F.context && on(R, "context");
     const minLen = viaChannel ? S.CHANNEL_COMMON_MIN_LEN : S.COMMON_MIN_LEN;
     if (S.COMMON_RULE && w.length >= minLen && count(w) >= S.COMMON_UNKNOWN && !misspellings.has(w) && !(SP.has("real") && inUse("slips", w))) return null;
+    // SP "listed": the list's one correction
+    if (SP.has("listed") && !opens && listedFix(w)) return { words: [sameCase(word, listedFix(w))], sure: true };
+    if (isListed("other_languages", w) || doer(w)) return null;  // "muy" is no "may"
     if (viaChannel) {
-      // SP "listed": the list's one correction where the layer isn't sure. SP "used": a word of its own ("submachine" is no "submarine") is left.
-      const settle = (c) => {
-        if (SP.has("listed") && !opens && !(c && c.sure) && listed.has(w)) return { words: [sameCase(word, listed.get(w))], sure: true };
-        return SP.has("used") && c && !misspellings.has(w) && inUse("used", w) && !spSame(word, c.words[0]) ? null : c;
-      };
+      // SP "used": a word of its own ("submachine" is no "submarine") is left, but "wednsday" is in the writers' list too
+      const settle = (c) => (SP.has("used") && c && !(!capital && isName(c.words[0])) && !misspellings.has(w) && inUse("used", w) && !spSame(word, c.words[0]) ? null : c);
       const c = channelPick(word, w, withContext ? context : null, withContext && context ? where : null, R, opens);
       return c && c.ask ? { ask: c.ask, finish: (keeps) => settle(c.finish(keeps)) } : settle(c);
     }
@@ -258,6 +283,7 @@ globalThis.NitpickySpell = (() => {
 
   // spell.py channel_logp(): log P(typo | word) under the error model; a word's apostrophe the typo lacks is one drop.
   function channelLogp(typo, word) {
+    word = word.toLowerCase();  // a name
     const { edits: E, chars: C } = channel;
     if (word.includes("'") && !typo.includes("'")) {
       const rate = Math.log((channel.drops + 0.5) / ((C.get("'") || 0) + 15));
@@ -285,6 +311,8 @@ globalThis.NitpickySpell = (() => {
 
   // spell.py same_word(): the same first letters (3 or more), then an ending each
   const FORM_ENDINGS = new Set(["", "s", "es", "d", "ed", "ing", "r", "er", "ly", "y", "ies", "ied", "e", "n", "'s", "al", "ion", "or"]), INFLECT_GAP = 12;
+  // two forms of one irregular verb: "knew" and "know"
+  const oneVerb = (a, b) => globalThis.NitpickyRulesNew.irregulars().verbs.some((v) => v.includes(a) && v.includes(b));
   function sameWord(a, b) {
     let n = 0;
     while (n < a.length && a[n] === b[n]) n++;
@@ -299,12 +327,88 @@ globalThis.NitpickySpell = (() => {
     return other ? [other, ...list.filter((c) => c !== other)] : list;
   }
 
+  // The second reading (lookAlikes): a word is compared with words this common, this many times commoner than itself, at most k; one replaces it when the
+  // tagger is unsure of the word (keep logit below low) and surer of the other by gap. pair: from this count a word is seen beside the next one.
+  const REREAD = { common: 200, ratio: 5, k: 6, low: 3.5, gap: 4, sure: 5.9, pair: 3 };
+  // How much better the letters alone (typed) must explain one word than another: for swapped letters to need no reading, for a candidate to be left out of
+  // the reading, and for the layer's word to beat the model's.
+  const SLIP_LEAD = 4, LETTERS_GAP = 5, OWN_LEAD = 3;
+  // channelPick: a rare word counts when the slip is this rare and long, and its letters lead every other word's by this much
+  const CLEAR_COUNT = 2, CLEAR_LEN = 6, CLEAR_TYPED = -8, RARE_LEAD = 2.5, RIVAL_TYPED = -9;
+  const FAR = -7, MADE_COUNT = 20;  // letters this far apart are a weak reason for a fix; a word is a part of another from this count
+  // A capitalised word that opens a sentence is a slip and no name from this length, for a word this common, this near and this far ahead of the rest
+  const NAME = { min: 5, far: 7, len: 8, count: 20, typed: -5, lead: 4 };
+  // The picker's weights beside the channel's, fitted on real slips and their corrections. plain: the reading the first plain word needs when a bolder one leads
+  const RANK = { count: .53, context: .67, keep: 1.1, doubled: 2.8, consonants: 1.8, letters: 1.5, end: 1.3, sure: -1.39, first: -3, possessive: -8, plain: .8 };
+  const sorted = (s) => [...s].sort().join("");
+  // Two neighbouring letters of `w` typed the other way round give `x`, apostrophes aside ("donw": "down", "cnat": "can't").
+  function slipped(w, x) {
+    x = x.replaceAll("'", "");
+    return w !== x && w.length === x.length && swapped(w, x) && osaWithin(w, x, 1) === 1;
+  }
+  // The same first five letters: which form of the word it is, only the sentence tells ("romantical": "romantic", "romantically").
+  const oneStem = (a, b) => a.length >= 5 && b.length >= 5 && a.slice(0, 5) === b.slice(0, 5);
+  // How well `word` explains the letters `typo`, whatever the sentence says.
+  const typed = (typo, word) => channelLogp(typo, word) + S.FREQ_WEIGHT * Math.log(count(word.split(" ")[0]) + 1);
+  const bestBy = (list, f) => list.length ? list.reduce((m, x) => (f(x) > f(m) || (f(x) === f(m) && x < m) ? x : m)) : undefined;
+  // What the letters say beyond the channel's edits: a letter doubled or left single, a vowel swapped, letters in another order and a kept ending are the
+  // usual slips; a new first letter and a possessive are not.
+  function letters(w, x) {
+    if (x.includes(" ") || (x.includes("'") && !x.endsWith("'s"))) return 0;  // "my hed hurts": no "he'd"
+    const y = x.replaceAll("'", "").toLowerCase(), single = (s) => s.replace(/(.)\1+/g, "$1"), consonants = (s) => s.replace(/[aeiouy]/g, "");
+    const a = single(w), b = single(y), swap = slipped(w, y);
+    return (a === b ? RANK.doubled : 0) + (swap || consonants(a) === consonants(b) ? RANK.consonants : 0) + (sorted(w) === sorted(y) ? RANK.letters : 0)
+      + (swap || w.slice(-2) === y.slice(-2) ? RANK.end : 0) + (w[0] !== y[0] ? RANK.first : 0) + (x.endsWith("'s") ? RANK.possessive : 0);
+  }
+
   // spell.py rare_use(): slips of the dictionary words in reach more than explain how often w is seen.
   function rareUse(w, found) {
     const near = [...found].filter((c) => !c.includes(" "));
     return near.length > 0 && !inUse("used", w) && !inUse("starts", w)
-      && Math.log(4) - Math.max(...near.map((c) => Math.log(100 * Math.max(count(c), 1)) + channelLogp(w, c))) < S.START_USE;
+      && (Math.log(4) - Math.max(...near.map((c) => Math.log(100 * Math.max(count(c), 1)) + channelLogp(w, c))) < S.START_USE || noName(w, found));
   }
+  // Somebody who does it, made of a word ("commenters", "promenaders"), and no slip of "-or" or of a doubled letter ("visiter", "controler").
+  function doer(w) {
+    const base = (/^([a-z]{4,}[a-xz])ers?$/.exec(w) || [])[1];
+    return !!base && [base, `${base}e`].some((b) => count(b) >= MADE_COUNT && known(b)) && !known(`${base}or`) && !known(`${base}${base.at(-1)}er`);
+  }
+  // `w` is a known word with an ending or a beginning, or two of them ("payings", "untasty", "modlist"), and `x` has nothing of it.
+  function madeOf(w, x) {
+    const part = (s, n) => s.length >= n && count(s) >= MADE_COUNT && known(s);
+    return ["s", "es", "ed", "al", "er"].some((e) => w.endsWith(e) && part(w.slice(0, -e.length), 5) && !x.startsWith(w.slice(0, -e.length - 1)))
+      || ["un", "non", "re", "over", "under"].some((p) => w.startsWith(p) && part(w.slice(p.length), 4) && !x.endsWith(w.slice(p.length + 1)))
+      || [...w].some((_, i) => i >= 3 && i < w.length - 3 && part(w.slice(0, i), 3) && part(w.slice(i), 4));
+  }
+  // A long word no writer uses, letters away from one word and far from every other: a slip even with a capital ("Luckilly I could").
+  function noName(w, found) {
+    if (count(w) > 0 || w.length < NAME.len) return false;
+    const t = new Map([...found].map((x) => [x, typed(w, x)])), top = bestBy([...found].filter((x) => !/[ ']/.test(x)), (x) => t.get(x));
+    return top !== undefined && count(top) >= NAME.count && !risky(w, top) && t.get(top) >= NAME.typed
+      && [...found].every((x) => x === top || oneStem(x, top) || t.get(top) - t.get(x) >= NAME.lead);
+  }
+  const isName = (word) => LISTS.names.has(word);
+  // The everyday name a capitalized word nobody else writes is a slip of ("Wednsday", "Phillipines").
+  function nearName(word, left) {
+    const w = word.toLowerCase(), place = isListed("names_follow", left);  // "in Itlay": no person
+    if (!channel || w.length < (place ? NAME.min - 1 : NAME.min) || !/^[\x00-\x7f]*$/.test(w) || known(w) || count(w) > CLEAR_COUNT) return null;
+    // "Californias" and "Bostoned" are made of the name, "Lindon" and "Caminada" are other people's
+    const slip = (key) => {
+      if (key[0] !== w[0] || w.startsWith(key)) return false;
+      const away = osaWithin(w, key, 2);
+      return away === 1 ? (w.length > key.length ? letters(w, key) >= RANK.consonants : place || (w.length >= NAME.far && w.slice(0, -1) !== key.slice(0, -1)) || w.length !== key.length || slipped(w, key))
+        : away === 2 && w.length > NAME.far && letters(w, key) >= RANK.consonants;
+    };
+    const near = [...NAME_OF].filter(([key, name]) => !name.includes("'") && slip(key)).map(([, name]) => name);
+    return near.sort((a, b) => typed(w, b) - typed(w, a))[0] || null;
+  }
+  // The next word of `text` is one of the names or a slip of one ("to thrusday").
+  function nameNext(text) {
+    const w = (text.match(WORD)?.[0] || "").toLowerCase();
+    return !!channel && w.length >= NAME.min && /^[\x00-\x7f]*$/.test(w)
+      && [...NAME_OF.keys()].some((n) => n === w || (n[0] === w[0] && !known(w) && osaWithin(w, n, 2) <= 2 && letters(w, n) >= RANK.consonants));
+  }
+  // The one word people mean by a listed misspelling ("ommited": "omitted", not "committed"), without the entries that mean something else.
+  const listedFix = (w) => (LISTS.listed_off.has(w) ? undefined : listed.get(w));
 
   // spell.py channel_pick() (flag 13): every lexicon word within 2 edits (3 from LONG_EDITS_AT letters) or a common two-word split,
   // ranked by log P(typo | word) + FREQ_WEIGHT log count + CONTEXT_WEIGHT context. CHANNEL_MARGIN is 0, so the first is always sure.
@@ -320,19 +424,40 @@ globalThis.NitpickySpell = (() => {
       }
     }
     found.delete(w);
+    if (!opens) for (const [key, name] of NAME_OF) if (osaWithin(w, key, cut) <= cut) { found.delete(name.toLowerCase()); found.add(name); }
     if (S.FIRST_LETTER_RULE && w[0] !== w.slice(1, 2)) found.delete(w.slice(1));
+    if (F.affix && on(R, "affix")) for (const c of [...found]) if (!keepsAffix(w, c)) found.delete(c);  // Affixes, risky fixes and other languages
+    // "watchs" is "watches", not "watch's"
+    if (w.endsWith("s")) {
+      const plural = (c) => c.endsWith("'s") && [`${c.slice(0, -2)}s`, `${c.slice(0, -2)}es`, `${c.endsWith("y's") ? c.slice(0, -3) : "-"}ies`].some((p) => found.has(p) && count(p) > count(c));
+      for (const c of [...found].filter(plural)) found.delete(c);
+    }
     const s = split(w);
     if (s && s.includes(" ") && pairCount(s) >= S.SPLIT_PAIR_MIN) found.add(s);
-    if (F.affix && on(R, "affix")) for (const c of [...found]) if (!keepsAffix(w, c)) found.delete(c);  // Affixes, risky fixes and other languages
+    // "doubtedly" isn't "undoubtedly", and a far word is no fix for one made of a word ("payings", "untasty", "modlist") or for a short one
+    const T = new Map([...found].map((c) => [c, typed(w, c)]));
+    for (const c of [...found]) if (["un", "in", "dis", "non", "mis"].some((p) => c === p + w) || (T.get(c) < FAR && (w.length <= CLEAR_LEN || (!c.includes(" ") && madeOf(w, c))))) found.delete(c);
     if (!found.size || (opens && !rareUse(w, found))) return null;
     const cased = (c) => (c.includes(" ") ? sameCase(word, c.split(" ")[0]) + " " + c.split(" ")[1] : sameCase(word, c));
     const model = context ? context([...found].map(cased)) : {};
-    const rank = new Map([...found].map((c) => [c, channelLogp(w, c) + S.FREQ_WEIGHT * Math.log(count(c.split(" ")[0]) + 1)
-      + S.CONTEXT_WEIGHT * (model[cased(c)] ?? 0)]));
-    const ranked = [...found].sort(order(rank));
+    const rank = new Map([...found].map((c) => [c, channelLogp(w, c) + letters(w, c) + RANK.count * Math.log(Math.min(...c.split(" ").map(count)) + 1)
+      + RANK.context * (model[cased(c)] ?? 0)]));
+    let ranked = [...found].sort(order(rank));
+    // A word is common enough to be meant if it is seen RATIO_MIN times as often as the slip ("barkd" is "barked", however rare that is), or if the slip is
+    // no word anybody writes and nothing else is near its letters ("hurreidly": "hurriedly")
+    const common = (x) => count(x.split(" ")[0]) >= S.RATIO_MIN * Math.max(count(w), 1) || (w.endsWith("d") && x === `${w.slice(0, -1)}ed`);
+    const clear = (x) => count(w) <= CLEAR_COUNT && w.length >= CLEAR_LEN && !x.includes(" ") && !x.endsWith(w) && T.get(x) >= CLEAR_TYPED && !risky(w, x)
+      && [...found].every((y) => y === x || oneStem(x, y) || T.get(x) - T.get(y) >= RARE_LEAD);
+    const nearest = (rare) => bestBy(ranked.filter((x) => common(x) !== rare), (x) => T.get(x));
+    const rare = nearest(true);
+    if (rare !== undefined) {
+      const usual = nearest(false);
+      if (clear(rare)) ranked = [rare, ...ranked.filter((c) => c !== rare)];
+      else if (w.length >= CLEAR_LEN && count(w) <= CLEAR_COUNT && usual !== undefined && T.get(usual) >= RIVAL_TYPED && T.get(rare) - T.get(usual) < RARE_LEAD) ranked = ranked.filter(common);  // "ghotic" is "gothic", whatever "photic" is
+    }
     // spell.py channel_pick's decide(): the first of `list` if it is commoner than the word by RATIO_MIN
     const decide = (list, r) => {
-      if (count(list[0].split(" ")[0]) < S.RATIO_MIN * Math.max(count(w), 1)) return null;
+      if (!common(list[0]) && !clear(list[0])) return null;
       // "risky": a new first letter or 3+ changes must beat a runner-up by RISKY_GAP; otherwise the writer gets a list
       if (F.risky && on(R, "risky") && risky(w, list[0]) && !(list.length > 1 && r.get(list[0]) - r.get(list[1]) >= S.RISKY_GAP)) {
         const shown = list.filter((c) => count(c.split(" ")[0]) >= S.CHOICE_MIN_COUNT).slice(0, 3);
@@ -340,15 +465,37 @@ globalThis.NitpickySpell = (() => {
       }
       return { words: [cased(list[0])], sure: true };
     };
-    const before = decide(ranked, rank);
+    let before = decide(ranked, rank);
     if (!BF.keep_rerank || !where) return before;
+    // "tripple": "cripple" is too bold a fix to be sure of, but it doesn't stand in the way of "triple"
+    let mustRead = false;
+    if (before && !before.sure && w.length >= CLEAR_LEN && where[3] && !listed.has(w)) {
+      const plain = ranked.filter((c) => !risky(w, c) && common(c) && !c.endsWith(w));
+      if (plain.some((c) => T.get(c) >= CLEAR_TYPED && ranked.every((x) => T.get(x) - T.get(c) < LETTERS_GAP))) {
+        [ranked, mustRead] = [plain, true];
+        before = decide(ranked, rank);
+      }
+    }
     if (BF.rerank_order && !(before && before.sure)) return before;  // the reading picks WHICH word, never WHETHER
     // "keep_rerank": the k best are put in the sentence and the main tagger reads each in place; its keep probability (as a
     // logit clamped to +-clamp) is added at weight w ("motives denigy the": density 0.54, deny 0.999).
+    // Before it, two letters typed the other way round, and nothing else near: no reading beats that ("a wrong trun": turn)
+    const slip = ranked.find((c) => slipped(w, c));
+    if (slip !== undefined && ranked.every((c) => c === slip || sameWord(c, slip) || T.get(slip) - T.get(c) >= SLIP_LEAD)) return decide([slip, ...ranked.filter((c) => c !== slip)], rank);
+    // It picks among words that explain the letters about as well: "brokn" is no "brown", however well that reads
+    const nearestOf = bestBy(ranked, (c) => T.get(c));
+    ranked = ranked.filter((c) => T.get(nearestOf) - T.get(c) < LETTERS_GAP || oneStem(c, nearestOf));
     const top = ranked.slice(0, BF.k), [sentence, start, end] = where;
     return { ask: top.map((c) => sentence.slice(0, start) + cased(c) + sentence.slice(end)), finish: (keeps) => {
-      const again = rerankTop(ranked, rank, keeps, BF.k, BF.w, BF.clamp);
-      return decide(SP.has("inflect") ? keepEnding(w, again.list, again.rank) : again.list, again.rank);
+      const again = rerankTop(ranked, rank, keeps, BF.k, RANK.keep, BF.clamp);
+      const list = SP.has("inflect") ? keepEnding(w, again.list, again.rank) : again.list, x = list[0], at = top.indexOf(x);
+      if (mustRead && !(at >= 0 && keeps[at] >= RANK.plain)) return null;
+      const after = decide(list, again.rank);
+      // how often such a pick is what the writer meant, fitted on real slips: under RANK.sure the word is left alone
+      const logit = (p) => { const q = Math.min(Math.max(p, 1e-6), 1 - 1e-6); return Math.max(-BF.clamp, Math.min(BF.clamp, Math.log(q / (1 - q)))); };
+      const score = .99 + .16 * T.get(x) - .46 * Math.log(count(w) + 1) + .44 * (at >= 0 ? logit(keeps[at]) : 0) + .27 * (model[cased(x)] ?? 0) - (x[0].toLowerCase() !== w[0] ? .57 : 0);
+      const settled = after && (!after.sure || listed.has(w) || score >= RANK.sure || x.includes(" ") || (w.length >= CLEAR_LEN && letters(w, x) >= RANK.consonants)) ? after : null;
+      return settled && before && before.sure && (!settled.sure || settled.words[0] === before.words[0]) ? before : settled;  // a sure word is no less sure for its rivals being gone ("cetchup")
     } };
   }
 
@@ -365,10 +512,35 @@ globalThis.NitpickySpell = (() => {
     return found;
   }
 
+  // spell.py look_alikes(): the far commoner words one letter away from `word` that the tagger should compare it with in place ("how are you
+  // dong": "doing"). Only words the layer above leaves alone: dictionary words, short ones and the ones it takes for the writer's.
+  const swapped = (a, b) => sorted(a) === sorted(b);  // the same letters in another order ("ma", "am")
+  function lookAlikes(word, right, opens, R) {
+    const w = word.toLowerCase(), capital = word !== w;
+    const left = capital || known(word) || w.length < 4 || spLeave(word, R) || count(w) >= S.COMMON_UNKNOWN;
+    if (!/^[a-z]{2,9}$/.test(w) || (capital && !(opens && isLower(word.slice(1)))) || !left || (!capital && !rereadKnown && known(word))
+      || (w.endsWith("in") && known(`${w}g`))  // "doin", "goin": the writer's
+      || informal.has(w) || chat.has(w) || term(w)) return [];
+    const own = Math.max(count(w), 1), sure = known(w);
+    if (w === "its" || (!sure && [...w].some((_, i) => i && lower.has(`${w.slice(0, i)}'${w.slice(i)}`)))) return [];  // "im", "dont", "its": the apostrophe rules' words
+    // "add me", "tow truck": a word seen with the next one more than the other word is, for how common each is, is the one meant
+    const beside = pairCount(`${w} ${right}`), goes = (x) => sure && beside >= REREAD.pair && beside / own >= pairCount(`${x} ${right}`) / count(x);
+    return lexiconNear(w, 1).filter((x) => x !== w && x.length > 1 && /^[a-z]+$/.test(x) && count(x) >= Math.max(REREAD.common, REREAD.ratio * own)
+      && !(sure && (sameWord(w, x) || oneVerb(w, x) || (x[0] !== w[0] && !swapped(w, x)))) && !goes(x))
+      .sort((a, b) => count(b) - count(a) || (a < b ? -1 : 1)).slice(0, REREAD.k).map((x) => sameCase(word, x));
+  }
+  // spell.py reread_pick(): the look-alike that fits where `word` doesn't; p: the tagger's keep probability of the word itself, then of each option.
+  function rereadPick(word, options, p) {
+    const logit = (x) => { const y = Math.min(Math.max(x, 1e-6), 1 - 1e-6); return Math.log(y / (1 - y)); };
+    const rank = options.map((x, i) => logit(p[i + 1]) + 0.5 * Math.log(count(x.toLowerCase())) + channelLogp(word.toLowerCase(), x.toLowerCase()));
+    const own = logit(p[0]), best = rank.indexOf(Math.max(...rank));
+    return own < REREAD.low && logit(p[best + 1]) >= REREAD.sure && logit(p[best + 1]) - own >= REREAD.gap ? options[best] : null;
+  }
+
   // spell.py's affix and foreign-text helpers.
   // risky(): the fix changes the word's first letter or 3+ letters (apostrophes and spaces aside).
   function risky(w, c) {
-    const a = w.replaceAll("'", ""), b = c.replaceAll("'", "").replaceAll(" ", "");
+    const a = w.replaceAll("'", ""), b = c.replaceAll("'", "").replaceAll(" ", "").toLowerCase();
     return a[0] !== b[0] || osaWithin(a, b, 2) > 2;
   }
   // keepsAffix(): false when old is one unknown word made of a productive affix on a lexicon word (4+ letters) and new drops it.
@@ -386,9 +558,17 @@ globalThis.NitpickySpell = (() => {
   function foreign(text, minimum = S.FOREIGN_MIN, share = S.FOREIGN_SHARE) {
     const found = text.replace(/\S*[@#/:]\S*/g, " ").match(/[\p{L}\p{M}]+(?:'[\p{L}\p{M}]+)?/gu) || [];
     const contraction = (w) => [...Array(w.length).keys()].slice(1).some((i) => known(w.slice(0, i) + "'" + w.slice(i)));
-    const odd = (w) => !/^[\x00-\x7f]*$/.test(w) || (isLower(w) && !known(w) && !chat.has(w) && !contraction(w));
-    const n = found.filter(odd).length;
-    return n >= minimum && n >= share * found.length;
+    // a well-known typo is English: two of them ("i dont konw waht to do") don't make a message foreign
+    const typo = (w) => misspellings.has(w) || listed.has(w) || inUse("slips", w);
+    const odd = (w) => !/^[\x00-\x7f]*$/.test(w) || (isLower(w) && !known(w) && !chat.has(w) && !contraction(w) && !typo(w));
+    const enough = (list) => list.length >= minimum && list.length >= share * found.length;
+    const others = found.filter((w) => isListed("other_languages", w)).length;
+    if (others >= 2 && others >= share * found.length) return true;
+    const unknown = found.filter(odd), english = found.filter((w) => isListed("english", w)).length;
+    if (!enough(unknown) || !english) return enough(unknown);
+    if (!others && english > unknown.length) return false;  // "can we rescedule to thrusday?"
+    // mostly English: a word one letter from a common one is a typo too ("we shoud order pizza tonigt")
+    return enough(unknown.filter((w) => w.length < 4 || !/^[\x00-\x7f]*$/.test(w) || !lexiconNear(w, 1).some((x) => count(x) >= REREAD.common)));
   }
 
   // "foreign_text": the whole message asked with sp_foreign_min, remembered for the last message (one message, many sentences) until the
@@ -410,8 +590,12 @@ globalThis.NitpickySpell = (() => {
   // spell.py own_ending(): the layer's fix is one letter from the typed word and keeps its last two letters, the model's word is further away and doesn't;
   // SP "closer": the endings don't matter
   function ownEnding(word, model, fix) {
-    const [w, m, f] = [word, model, fix].map((x) => x.toLowerCase());
-    if (m !== f && f === mined(w)) return true;
+    let [w, m, f] = [word, model, fix].map((x) => x.toLowerCase());
+    if (/ing[.,!?]*$/.test(m) && !f.endsWith("ing") && !w.slice(-3).includes("in") && oneStem(m, f)) return false;  // "without apprecciate": the sentence wants "appreciating"
+    if (m !== f && (f === mined(w) || (f === listedFix(w) && !sameWord(m, f) && !oneStem(m, f)))) return true;
+    m = m.replace(/[.,!?]+$/, "");
+    // the letters say "down" for "donw", whatever the model's "on" makes of the sentence
+    if ([w, m, f].every((x) => /^[a-z']+$/.test(x)) && m !== f && !known(w) && !sameWord(m, f) && !oneStem(m, f) && typed(w, f) - typed(w, m) >= OWN_LEAD) return true;
     return [w, m, f].every((x) => /^[a-z]+$/.test(x)) && (SP.has("closer") || SP.has("ending") && f.slice(-2) === w.slice(-2) && m.slice(-2) !== w.slice(-2))
       && osaWithin(w, f, 1) === 1 && osaWithin(w, m, 1) > 1;
   }
@@ -472,11 +656,17 @@ globalThis.NitpickySpell = (() => {
   // word is never capitalized in the document (learners repeat their typos; names are capitalized).
   // context: (start, options) -> scores (contextFor). keep (keep_rerank, only with context): (sentences, start) -> the main
   // tagger's $KEEP probability at start in each sentence; without it no rerank happens.
-  function* walk(src, taken, doc, guard, context, rerank, R) {
-    const found = [...src.matchAll(WORD)];
+  // last: the models' edits are in `taken`, so the second reading (lookAlikes) may add its own.
+  // taken: the spans [start, end, replacement] of the edits made so far.
+  function* walk(src, taken, doc, guard, context, rerank, R, last) {
+    // "my freind's": the word is "freind"
+    const found = [...src.matchAll(WORD)].map((m) => {
+      const own = m[0].endsWith("'s") && /^[\x00-\x7f]*$/.test(m[0]) && !known(m[0]);
+      return own ? Object.assign([m[0].slice(0, -2)], { index: m.index }) : m;
+    });
     const { counts: seen, capitalized } = doc || documentOf(src);
     const code = F.skip && on(R, "inline-code") ? [...src.matchAll(/`[^`]*`/g)].map((c) => [c.index, c.index + c[0].length]) : [];  // flag 8: the writer's code
-    const out = [];
+    const out = [], prose = [];  // prose: the words no rule below leaves to the writer
     for (const [k, m] of found.entries()) {
       const start = m.index, end = start + m[0].length;
       if (code.some(([a, b]) => a <= start && start < b)) continue;
@@ -485,23 +675,51 @@ globalThis.NitpickySpell = (() => {
       if (on(R, "identifiers") && ((before && ("@#/\\.:_-".includes(before) || isDigit(before))) || (after[0] && isDigit(after[0])) || after[0] === "_"
           || (after[0] && "@/.-".includes(after[0]) && after[1] && isAlnum(after[1])))) continue;
       if (taken.some(([a, b]) => start < b && a < end) || !/^[\x00-\x7f]*$/.test(m[0])) continue;
-      if (on(R, "dropped-g") && ["'", "’"].includes(src[end])) continue;
+      const lw = m[0].toLowerCase(), owns = src[end + 1] === "s" && !isAlnum(src[end + 2] || "");  // "my freind's"
+      if (on(R, "dropped-g") && ((["'", "’"].includes(src[end]) && !owns && !/^.{4,}s$/.test(m[0]))  // dialect: "livin'", "talkin" is the writer's spelling
+        || (m[0].length > 4 && m[0].endsWith("in") && !known(m[0]) && known(`${m[0]}g`) && [undefined, `${m[0]}g`].includes(listedFix(lw))))) continue;
       if (on(R, "names") && /^[A-Z]/.test(m[0]) && afterTitle(src.slice(0, start))) continue;
       const w = m[0].toLowerCase();
       const name = capitalized.has(w) && !(SP.has("listed_caps") && misspellings.has(w));  // SP listed_caps: a listed misspelling is no name
       if (seen.get(w) > 1 && on(R, "repeated-terms") && !(guard && !name)) continue;
+      prose.push([m[0], start, end]);
       let c = candidates(m[0], k ? found[k - 1][0] : "", k + 1 < found.length ? found[k + 1][0] : "", 3, 2.0,
-        context && ((options) => context(start, options)), rerank ? [src, start, end] : null, R, opensSentence(src.slice(0, start)));
+        context && ((options) => context(start, options)), rerank ? [src, start, end, last] : null, R, opensSentence(src.slice(0, start)));
       if (c && c.ask) c = c.finish(yield { sentences: c.ask, start });
       // A term or abbreviation the writer uses is left, unless the fix keeps its letters ("thats" -> "that's")
       if (c && c.sure && SP.size && !spSame(m[0], c.words[0]) && spLeave(m[0], R)) continue;
-      if (c && c.sure) out.push({ start, end, replacement: c.words[0] });
+      if (c && c.sure) out.push({ start, end, replacement: NAME_OF.get(c.words[0]) || c.words[0] });  // "febuary": "February"
+    }
+    if (rerank && last) {
+      for (const [word, start, end] of prose) {
+        const right = found.find((m) => m.index >= end)?.[0] || "";  // the word after it
+        const options = lookAlikes(word, right.toLowerCase(), opensSentence(src.slice(0, start)), R);
+        if (!options.length) continue;
+        const [read, at] = withEdits(src, taken, start);  // the sentence with its other fixes made: "hapened to your cra" says little about "cra"
+        const p = yield { sentences: [word, ...options].map((x) => read.slice(0, at) + x + read.slice(at + end - start)), start: at };
+        // asked whether or not the word has its fix by now: `batched` wants the same asks whatever the answers
+        const best = out.some((e) => start < e.end && e.start < end) ? null : rereadPick(word, options, p);
+        if (best) out.push({ start, end, replacement: best });
+      }
+      out.sort((a, b) => a.start - b.start);
     }
     return out;
   }
 
-  function edits(src, taken, doc = null, guard = false, context = null, keep = null, R = undefined) {
-    const run = walk(src, taken, doc, guard, context, !!(keep && BF.keep_rerank), R);
+  // `src` with the edits [start, end, replacement] made, and where the character at `start`, outside them, is then.
+  function withEdits(src, edits, start = 0) {
+    let out = "", at = 0, to = start;
+    for (const [a, b, next = src.slice(a, b)] of [...edits].sort((x, y) => x[0] - y[0])) {
+      if (a < at) continue;
+      out += src.slice(at, a) + next;
+      at = b;
+      if (b <= start) to = out.length + start - b;
+    }
+    return [out + src.slice(at), to];
+  }
+
+  function edits(src, taken, doc = null, guard = false, context = null, keep = null, R = undefined, last = true) {
+    const run = walk(src, taken, doc, guard, context, !!(keep && BF.keep_rerank), R, last);
     let step = run.next();
     while (!step.done) step = run.next(keep(step.value.sentences, step.value.start));
     return step.value;
@@ -526,9 +744,9 @@ globalThis.NitpickySpell = (() => {
 
   // edits() with an async keep, for the engine's tagger reads. A keep with a `batch` (asks -> answers) reads all the sentence's unknown words
   // in one tagger batch (batched); one without answers word by word.
-  async function editsAsync(src, taken, doc = null, guard = false, context = null, keep = null, R = undefined) {
+  async function editsAsync(src, taken, doc = null, guard = false, context = null, keep = null, R = undefined, last = true) {
     const drive = async (ask) => {
-      const run = walk(src, taken, doc, guard, context, !!(ask && BF.keep_rerank), R);
+      const run = walk(src, taken, doc, guard, context, !!(ask && BF.keep_rerank), R, last);
       let step = run.next();
       while (!step.done) step = run.next(await ask(step.value.sentences, step.value.start));
       return step.value;
@@ -536,6 +754,6 @@ globalThis.NitpickySpell = (() => {
     return keep && keep.batch && BF.keep_rerank ? batched(keep.batch, drive) : drive(keep);
   }
 
-  return { load, candidates, irregular, keepEnding, edits, editsAsync, documentOf, soundKey, known, exact: (w) => words.has(w), isInformal: (w) => informal.has(w), count, channelLogp, lexiconNear, risky, isChat: (w) => chat.has(w), contextFor, osaWithin, keepsAffix, foreign, foreignText, spLeave, spSame, term, ownEnding, rerankTop, batched,
+  return { load, candidates, irregular, keepEnding, opensSentence, edits, editsAsync, documentOf, soundKey, known, exact: (w) => words.has(w), isInformal: (w) => informal.has(w), count, pairCount, channelLogp, lexiconNear, lookAlikes, withEdits, nameNext, isName, isSlang: (w) => isListed("slang", w), isShort: (w) => isListed("short_words", w), listedFix, rereadPick, swapped, setRereadKnown: (on) => { rereadKnown = on; }, risky, isChat: (w) => chat.has(w), contextFor, osaWithin, keepsAffix, foreign, foreignText, spLeave, spSame, term, ownEnding, rerankTop, batched,
            flags: () => F, sp: () => SP, bf: () => BF, spForeignMin: () => spForeignMin };
 })();

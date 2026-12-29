@@ -79,9 +79,9 @@ test("the rewriter is one choice: Fast, Normal or Best", () => {
 });
 
 test("a part that didn't start is a row with its reason, and its reason isn't said again as a notice", () => {
-  const status = { ...ok, notices: ["The folder is gone.", "Ctrl+Shift+N is taken."], failures: [{ part: "server", why: "The folder is gone." }, { part: "grammar", why: "model.onnx isn't there" }] };
+  const status = { ...ok, notices: ["The folder is gone.", "Ctrl+Alt+Enter is taken."], failures: [{ part: "server", why: "The folder is gone." }, { part: "grammar", why: "model.onnx isn't there" }] };
   assert.deepEqual(failureRows(status, "clean"), [{ part: "server", title: "Model server didn't start", why: "The folder is gone." }, { part: "grammar", title: "Grammar model didn't load", why: "model.onnx isn't there" }]);
   assert.deepEqual(failureRows(status, "nomodel").map((f) => f.part), ["server"], "with no model at all, the hero says so and how to add one");
-  assert.deepEqual(otherNotices(status), ["Ctrl+Shift+N is taken."]);
+  assert.deepEqual(otherNotices(status), ["Ctrl+Alt+Enter is taken."]);
   assert.deepEqual([failureRows(null, "starting"), failureRows(ok, "clean"), otherNotices(null)], [[], [], []], "an older status has no list");
 });

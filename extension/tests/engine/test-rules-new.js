@@ -273,10 +273,10 @@ function testContractionsNamesPathsForeignAndToggle() {
     // parity with test_rules_new.py's test_contractions_guard_counts_letters_only: a number sign or a unit (No: ½, km²) is not a letter, so it never makes a sentence look foreign
     eq(one("I walked 12 km² today and im tired."), "I walked 12 km² today and I'm tired."); eq(one("I ate ½ of it and im full."), "I ate ½ of it and I'm full.");
     eq(one("It was 5 m³ in total and ive checked."), "It was 5 m³ in total and I've checked.");
-    // slang with a few unknown words reads as foreign to the layers (a quarter), not to this rule: casual-real-dev row 2465 must stay fixed
-    const slang = "I wish boba feit looked cooler. I dont fw his helm.";
-    assert.ok(S.foreign(slang), "the layers' own check calls it foreign");
-    eq(one(slang), "I wish boba feit looked cooler. I don't fw his helm.", "row 2465");
+    // slang with a few unknown words is still English
+    const slang = "I wish grogu looked cooler. I dont fw his beskar.";
+    assert.ok(!S.foreign(slang), "slang is no other language");
+    eq(one(slang), "I wish grogu looked cooler. I don't fw his beskar.", "slang");
     // tied to the toggle "contractions" (the older rule): off there, off here
     const off = { contractions: false };
     assert.deepStrictEqual(R.preEdits("Hello there, im making a bot.", off), []);
@@ -414,6 +414,7 @@ function fixtureRows(rows) {
   assert.deepStrictEqual(JSON.parse(R.phrasesJson()), JSON.parse(read("shared", "phrases.json")), "phrases.json and rules-new.js must agree: python -m nitpicky_model.export_dialect");
   for (const { src, out, expected } of rows.text) eq(R.applyText(src, out), expected, `applyText ${JSON.stringify(src)}`);
   for (const { src, expected } of rows.pre) assert.deepStrictEqual(R.preEdits(src).map(({ rule, ...e }) => e), expected, `preEdits ${JSON.stringify(src)}`);  // the fixture's edits have no rule id
+  for (const { src, edit, expected } of rows.mend) eq(R.mend(src, [edit])[0].replacement, expected, `mend ${JSON.stringify([src, edit])}`);
   for (const { src, expected } of rows.too) eq(R.tooFix(src), expected, `tooFix ${JSON.stringify(src)}`);
   for (const { src, expected } of rows.dup) eq(R.only(["dup"], () => R.dupFix(src)), expected, `dupFix ${JSON.stringify(src)}`);
   for (const { src, expected } of rows.than) eq(R.only(["than"], () => R.thanFix(src)), expected, `thanFix ${JSON.stringify(src)}`);

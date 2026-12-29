@@ -3,6 +3,7 @@
 //!
 //! JavaScript's regex rules are kept: `\b`, `\w` and `\d` are ASCII; `\s` and `trim()` use JavaScript's whitespace (`js_space`);
 //! lengths the JS reads with `.length` are counted in UTF-16 units.
+use crate::Edit;
 use crate::diff::{changed_ranges, matching_blocks};
 use crate::rules::Sw;
 use crate::rules_new::{respelled, Rules};
@@ -15,6 +16,7 @@ use unicode_segmentation::UnicodeSegmentation;
 const MAX_SHARE: f64 = 0.3; // in characters, so three typos in six words don't count as a rewrite
 const MIN_ALLOWED: f64 = 6.0;
 const MAX_SENTENCE_CHARS: usize = 1200;
+const RESPELLED_TELL: f64 = 0.8; // an AI-tell this like a word of the writer's is that word, misspelled
 const SAME_WORD: f64 = 0.6; // at least this similar, it's another form or spelling of a word: "go" and "goes"
 pub const RUNON_REASON: &str = "This sentence runs long. A break could go here.";
 /// The card of a `maybe` (grammar.rs `Reply::maybe`), type "maybe".
@@ -219,6 +221,34 @@ pub(crate) fn tokens(text: &str) -> Vec<(usize, usize)> {
     out
 }
 
+/// An edit of several words, as many as before, with a word that only gets a capital or one the dictionary doesn't have (`known`), in parts: each such
+/// word alone, so the spelling layer has its say on it ("i cnat" -> "I could", "raning outsid" -> "running outside").
+pub fn words_apart(src: &[char], edits: Vec<Edit>, known: &dyn Fn(&str) -> bool) -> Vec<Edit> {
+    let mut out = Vec::new();
+    for e in edits {
+        let old: String = src[e.start..e.end].iter().collect();
+        let (a, b): (Vec<&str>, Vec<&str>) = (old.split(' ').collect(), e.replacement.split(' ').collect());
+        let same = |i: usize| a[i].to_lowercase() == b[i].to_lowercase() || a[i].bytes().all(|c| c.is_ascii_lowercase()) && !known(a[i]);
+        if a.len() != b.len() || a.len() < 2 || !(0..a.len()).any(same) || a.iter().chain(&b).any(|w| w.is_empty()) {
+            out.push(e);
+            continue;
+        }
+        let (mut at, mut i) = (e.start, 0);
+        while i < a.len() {
+            let mut j = i + 1;
+            while j < a.len() && !same(i) && !same(j) {
+                j += 1;
+            }
+            let end = at + a[i..j].iter().map(|w| w.chars().count() + 1).sum::<usize>() - 1;
+            if a[i..j] != b[i..j] {
+                out.push(Edit { start: at, end, replacement: b[i..j].join(" ") });
+            }
+            (at, i) = (end + 1, j);
+        }
+    }
+    out
+}
+
 /// The model's output `hyp` as edits to `src`, side-by-side changes merged, pure insertions widened over a neighbouring word.
 pub fn span_edits(src: &str, hyp: &str) -> Vec<Suggestion> {
     diff_edits(src, hyp, false)
@@ -304,7 +334,10 @@ fn count_matches(re: &Regex, text: &str) -> HashMap<String, usize> {
 fn adds_tell(old: &str, next: &str, py: bool) -> bool {
     let tells = if py { &*PY_TELLS } else { &*TELLS };
     let before = count_matches(tells, old);
-    count_matches(tells, next).iter().any(|(word, n)| *n > before.get(word).copied().unwrap_or(0))
+    // "crutial" -> "crucial", "faciliate" -> "facilitate": the writer's own word, spelled right
+    let own = word_list(old);
+    let respelled = |tell: &str| own.iter().any(|w| similarity(w, tell) >= RESPELLED_TELL);
+    count_matches(tells, next).iter().any(|(word, n)| *n > before.get(word).copied().unwrap_or(0) && !respelled(word))
 }
 
 fn less_of(re: &Regex, old: &str, next: &str) -> bool {
@@ -353,7 +386,7 @@ fn swaps_words(old: &str, next: &str) -> bool {
     let gone: Vec<&String> = a.iter().filter(|w| !b.contains(w)).collect();
     let added: Vec<&String> = b.iter().filter(|w| !a.contains(w)).collect();
     let alone = |list: &[&String], others: &[&String]| {
-        list.iter().any(|w| !GRAMMAR_WORDS.contains(w.as_str()) && !others.iter().any(|o| similarity(w, o) >= SAME_WORD))
+        list.iter().any(|w| !GRAMMAR_WORDS.contains(w.as_str()) && !others.iter().any(|o| similarity(w, o) >= SAME_WORD || crate::spell::swapped(w, o)))
     };
     alone(&gone, &added) || alone(&added, &gone)
 }
@@ -379,8 +412,8 @@ fn word_list(s: &str) -> Vec<String> {
 const NEGATIVE_SLIPS: [(&str, &str); 27] = [
     ("doesn't", "doenst doent donest donst doesnnt doesntt doestn deosnt"), ("don't", "dontt donnt dotn dnot"),
     ("didn't", "didnnt ddint dindt didtn dinnt"), ("isn't", "isint isnnt isntt"), ("wasn't", "wasent wasnnt wansnt wasntt"),
-    ("wouldn't", "woudnt woudlnt wouldent woulnt woulndt wouldnnt"), ("couldn't", "coudnt coudlnt couldent coulnt coulndt couldnnt"),
-    ("shouldn't", "shoudnt shoudlnt shouldent shoulnt shoulndt shouldnnt"), ("haven't", "havennt havet"), ("hasn't", "hasent hasnnt"),
+    ("wouldn't", "woudnt woudlnt wouldent woulnt woulndt wouldnnt wudnt wuldnt wouldt woudent"), ("couldn't", "coudnt coudlnt couldent coulnt coulndt couldnnt cudnt culdnt couldt coudent"),
+    ("shouldn't", "shoudnt shoudlnt shouldent shoulnt shoulndt shouldnnt shudnt shuldnt shouldt shoudent"), ("haven't", "havennt havet"), ("hasn't", "hasent hasnnt"),
     ("aren't", "arennt"), ("can't", "cannt"), ("cannot", "canot cannnot cannont cannott"), ("do not", "donot donnot"),
     ("does not", "doesnot dosenot"), ("did not", "didnot"), ("is not", "isnot"), ("are not", "arenot"), ("was not", "wasnot"),
     ("were not", "werenot"), ("could not", "couldnot"), ("would not", "wouldnot"), ("should not", "shouldnot"), ("must not", "mustnot"),
@@ -414,9 +447,14 @@ fn negations(text: &str) -> usize {
 fn respelled_negatives(a: &[String], b: &[String]) -> usize {
     let letters: String = a.iter().filter(|w| !b.contains(w) && !VERB_SET.contains(w.as_str())).map(String::as_str).collect();
     b.iter()
-        .filter(|w| !a.contains(w) && negations(w) > 0 && (w.ends_with("n't") || w.as_str() == "cannot"))
-        .filter(|w| w.chars().all(|c| c == '\'' || letters.contains(c)))
+        .filter(|w| !a.contains(w) && negations(w) > 0)
+        .filter(|w| if w.ends_with("n't") || w.as_str() == "cannot" { w.chars().all(|c| c == '\'' || letters.contains(c)) } else { a.iter().any(|x| !b.contains(x) && near_negative(x, w)) })
         .count()
+}
+
+/// "nobdy" is a slip of "nobody", "nevr" of "never", "nto" of "not": the same n, one letter off (two swapped count as one). Not "ever", nor "now" -> "no".
+fn near_negative(x: &str, word: &str) -> bool {
+    x.starts_with('n') && word.starts_with('n') && (crate::spell::swapped(x, word) || x.len() >= 4 && word.len() >= 4 && crate::spell::osa_within(x.as_bytes(), word.as_bytes(), 1) == 1)
 }
 
 /// The meaning guard on one edit of `src` at character `start` (old -> new): no negation added or taken away. Kept: a respelled negative ("dosent" ->
@@ -446,6 +484,8 @@ fn keeps_meaning(src: &str, start: usize, old: &str, new: &str) -> bool {
         || (lost < 0 && -lost == respelled_negatives(&a, &b) as isize)
         || (a.iter().any(|w| w == "no") && b.iter().any(|w| w == "know") && lost == count(&a, "no") - count(&b, "no"))
         || (lost == 1 && than_never())
+        // "didn't do nothing" -> "didn't do anything"
+        || (lost == 1 && a.iter().any(|w| w == "nothing") && b.iter().any(|w| w == "anything") && before.iter().chain(&a).rev().skip(1).take(4).any(|w| negations(w) > 0))
         || (lost > 0 && b.is_empty() && a.iter().all(|w| negations(w) == 0 || before.iter().rev().take(3).any(|x| x == w)))
 }
 
@@ -494,25 +534,80 @@ pub fn suggestions_owned(src: &str, hyp: &str, sw: &Sw, owners: &[crate::provena
 
 /// `suggestions_owned` on a trimmed `hyp`, with the JS's word boundaries or (`py`) Python's.
 fn filtered(src: &str, out: &str, py: bool, sw: &Sw, owners: &[crate::provenance::Owner]) -> Vec<Suggestion> {
-    if sw.change_limit && too_much(src, out, if py { py_space } else { js_space }) {
+    // too much of the sentence changed: only the table's own fixes stand ("explain me this")
+    let too_much = sw.change_limit && too_much(src, out, if py { py_space } else { js_space });
+    if too_much && !owners.iter().any(|o| o.2 == "phrases") {
         return Vec::new();
     }
     let rules = Rules { semi: sw.semi, split: sw.split, ..Rules::default() };
-    diff_edits(src, out, true)
-        .into_iter()
-        .map(|e| Suggestion { rule: Some(crate::provenance::rule_of(owners, e.start, e.end).to_string()), ..e })
-        .filter(|e| {
+    let ruled = |e: Suggestion| Suggestion { rule: Some(crate::provenance::rule_of(owners, e.start, e.end).to_string()), ..e };
+    let passes = |e: &Suggestion| {
+            if too_much && e.rule.as_deref() != Some("phrases") {
+                return false;
+            }
             let old = slice(src, e.start, e.end);
             // A respelling of a mangled word ("That;s" -> "That's") is no formalizing or swap (rules_new::respelled)
             !(sw.ai_words && adds_tell(&old, &e.replacement, py))
-                && (matches!(e.rule.as_deref(), Some("phrases" | "name-capitals" | "contractions-missing-apostrophe")) // rules_new's closed tables of fixes: no word of them is the model's own idea
+                && (matches!(e.rule.as_deref(), Some("phrases" | "name-capitals" | "contractions-missing-apostrophe" | "overreg")) // rules_new's closed tables of fixes: no word of them is the model's own idea
                     || respelled(&rules, &old, &e.replacement) || (!(sw.formal_tone && formalizes(&old, &e.replacement, py)) && !(sw.word_swaps && swaps_words(&old, &e.replacement))))
                 // the meaning guard holds every edit, whatever the switches (a meaning change is never the writer's style)
-                && keeps_meaning(src, e.start, &old, &e.replacement)
-                && (matches!(e.rule.as_deref(), Some("spelling" | "dialect")) // they only respell a word: no tense ("rendere" -> "rendered")
+                && (e.rule.as_deref() == Some("phrases") || keeps_meaning(src, e.start, &old, &e.replacement)) // the table's "duznt" is "doesn't"
+                && (matches!(e.rule.as_deref(), Some("spelling" | "dialect" | "overreg" | "phrases")) // they only respell a word: no tense ("rendere" -> "rendered", "teached" -> "taught")
                     || !crate::tense::moves_tense(src, &slice(src, 0, e.start), &old, &e.replacement, &slice(src, e.end, usize::MAX)))
-        })
+    };
+    // side-by-side fixes that don't pass together are judged one by one: one risky word doesn't cost the typos beside it their fixes
+    diff_edits(src, out, true).into_iter().map(ruled)
+        .fold(Vec::new(), |out, e| moved(src, out, e)).into_iter()
+        .flat_map(|e| if passes(&e) { vec![e] } else { word_by_word(src, &e).into_iter().map(ruled).filter(passes).collect() })
         .collect()
+}
+
+/// `e` after `out`; a word the table moved ("explain me this" -> "explain this to me") is one fix, not one half that takes it away and one that puts it back.
+fn moved(src: &str, mut out: Vec<Suggestion>, e: Suggestion) -> Vec<Suggestion> {
+    let phrase = |e: &Suggestion| e.rule.as_deref() == Some("phrases");
+    let has = |e: &Suggestion, words: &str| format!(" {} ", e.replacement.to_lowercase()).contains(&format!(" {} ", words.to_lowercase()));
+    let gone = |e: &Suggestion| (e.replacement.trim().is_empty() && e.end > e.start).then(|| slice(src, e.start, e.end).trim().to_string());
+    match out.last_mut() {
+        Some(last) if phrase(last) && phrase(&e) && (gone(&e).is_some_and(|w| has(last, &w)) || gone(last).is_some_and(|w| has(&e, &w))) => {
+            last.replacement += &(slice(src, last.end, e.start) + &e.replacement);
+            last.end = e.end;
+            if last.replacement.ends_with(' ') && slice(src, last.end - 1, last.end) == " " {
+                last.replacement.pop();
+                last.end -= 1;
+            }
+        }
+        _ => out.push(e),
+    }
+    out
+}
+
+/// The words of an edit beside their replacements ("recieves everyday" -> "receives every day": a word may split in two, or two may join); none if they don't pair up.
+fn paired(a: &[&str], b: &[&str]) -> Option<Vec<(String, String)>> {
+    let joins = |two: &[&str], one: &str| two.len() == 2 && two.concat().to_lowercase() == one.to_lowercase();
+    let (mut i, mut j, mut out) = (0, 0, Vec::new());
+    while i < a.len() && j < b.len() {
+        let (m, n) = if joins(&b[j..b.len().min(j + 2)], a[i]) { (1, 2) } else if joins(&a[i..a.len().min(i + 2)], b[j]) { (2, 1) } else { (1, 1) };
+        out.push((a[i..i + m].join(" "), b[j..j + n].join(" ")));
+        i += m;
+        j += n;
+    }
+    (i == a.len() && j == b.len()).then_some(out)
+}
+
+/// An edit of several words as one edit per changed word; none if the words don't pair up.
+fn word_by_word(src: &str, e: &Suggestion) -> Vec<Suggestion> {
+    let old = slice(src, e.start, e.end);
+    let (a, b): (Vec<&str>, Vec<&str>) = (old.split(' ').collect(), e.replacement.split(' ').collect());
+    // "shoul dn't" is one word
+    if a.len() < 2 || a.iter().chain(&b).any(|w| w.is_empty()) || a.iter().any(|w| w.to_lowercase().replace('’', "'") == "dn't") {
+        return Vec::new();
+    }
+    let mut at = e.start;
+    paired(&a, &b).unwrap_or_default().into_iter().filter_map(|(x, y)| {
+        let start = at;
+        at += x.chars().count() + 1;
+        (x != y).then(|| Suggestion { start, end: at - 1, replacement: y, ..e.clone() })
+    }).collect()
 }
 
 /// `src` with `edits` (in order, not overlapping, positions in characters) applied: edits.py's apply_edits.
@@ -840,7 +935,8 @@ mod tests {
     fn tells_load_from_the_extension() {
         assert!(tells().iter().any(|t| t == "delve") && tells().iter().any(|t| t == "it is important to note"));
         assert!(adds_tell("We use it.", "We leverage it.", false) && !adds_tell("We leverage it.", "We leverage it.", false));
-        assert!(adds_tell("We use Ïleverage.", "We use leverage.", true) && !adds_tell("We use Ïleverage.", "We use leverage.", false));
+        assert!(adds_tell("We use ÏÏÏÏÏÏleverage.", "We use leverage.", true) && !adds_tell("We use ÏÏÏÏÏÏleverage.", "We use leverage.", false));
+        assert!(!adds_tell("We leverge it.", "We leverage it.", false), "the writer's own word, spelled right");
     }
 
     #[test]

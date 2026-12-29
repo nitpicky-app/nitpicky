@@ -9,7 +9,7 @@ const doc = {
   words: ["the", "cat", "sat", "on", "mat", "and", "grow", "accurate", "because", "a", "I", "do", "not", "want", "this", "to", "go"],
   counts: { gow: 50, vid: 12, rlly: 3, becuase: 40, acurate: 2, teh: 400 },
   pairs: {}, misspellings: ["becuase", "teh"], informal: [], chat: ["idk"],
-  settings: { FOREIGN_MIN: 3, FOREIGN_SHARE: 0.25 },
+  settings: { FOREIGN_MIN: 3, FOREIGN_SHARE: 0.25, LEXICON_MIN: 3, FREQ_WEIGHT: 0.5 }, flags: { channel: true }, channel: { edits: {}, chars: {} },
   sp: { common: true, vowelless: true, foreign_text: true }, sp_browser: { common: false, vowelless: true, foreign_text: true },
   sp_common: 10, sp_foreign_min: 2,
 };
@@ -33,13 +33,13 @@ assert.ok(!S.term("ldap") && !S.spLeave("ldap") && !S.ownEnding("frequecies", "f
 S.load({ ...doc, sp: { ...doc.sp, terms: true, ending: true }, use: { terms: "ldap logit" } });
 assert.ok(S.term("ldap") && S.term("LDAP") && S.spLeave("logit") && !S.term("dap") && !S.term("ldap logit x"));
 for (const [w, model, fix, want] of [["frequecies", "frequently", "frequencies", true], ["celcius", "calcium", "celsius", true], ["recieve", "received", "receive", true],
-  ["choosed", "chose", "choose", false], ["thier", "there", "their", false], ["crached", "cached", "crashed", false], ["dont", "doesn't", "don't", false], ["parrent", "parents", "parent", true]])
+  ["choosed", "chose", "choose", true], ["thier", "there", "their", true], ["crached", "cached", "crashed", false], ["dont", "doesn't", "don't", true], ["parrent", "parents", "parent", true]])
   assert.strictEqual(S.ownEnding(w, model, fix), want, w);
 // "closer", "inflect" (keepEnding) and "irregular", the same cases as spell.py's own check
 assert.ok(!S.irregular("teached") && !S.ownEnding("belife", "believed", "belief"));
 S.load({ ...doc, sp: { ...doc.sp, ending: true, closer: true, inflect: true, irregular: true } });
 for (const [w, model, fix, want] of [["belife", "believed", "belief", true], ["workd", "workers", "world", true], ["thier", "there", "their", true],
-  ["swould", "would", "should", false], ["dont", "doesn't", "don't", false]]) assert.strictEqual(S.ownEnding(w, model, fix), want, w + " closer");
+  ["swould", "would", "should", false], ["dont", "doesn't", "don't", true]]) assert.strictEqual(S.ownEnding(w, model, fix), want, w + " closer");
 for (const [w, list, gap, want] of [["senarios", ["scenario", "scenarios"], 8, "scenarios"], ["miror", ["mirrors", "mirror"], 8, "mirror"], ["drawed", ["drew", "drowned"], 8, "drew"],
   ["wonderfull", ["wonderful", "wonderfully"], 8, "wonderful"], ["senarios", ["scenario", "scenarios"], 13, "scenario"]])
   assert.strictEqual(S.keepEnding(w, list, new Map([[list[0], 0], [list[1], -gap]]), 8)[0], want, w);
@@ -48,6 +48,7 @@ assert.ok(!S.ownEnding("personel", "personal", "personnel"));
 S.load({ ...doc, sp: { ...doc.sp, mined: true }, mined: { personel: "personnel" } });
 assert.ok(S.ownEnding("personel", "personal", "personnel") && !S.ownEnding("personel", "personnel", "personnel") && !S.spLeave("personel"));
 assert.deepStrictEqual(S.candidates("personel"), { words: ["personnel"], sure: true });
+delete doc.flags; delete doc.channel;  // the rest is the layer without its letter model
 on("desk");
 
 // foreignText: the last message's answer is kept (one message, many sentences), and loading the spelling data again drops it

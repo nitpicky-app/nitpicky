@@ -60,6 +60,7 @@ globalThis.NitpickyGrammar = (() => {
       globalThis.NitpickyBPE.load(JSON.parse(await (await readFile(FILES.tokenizer)).text()));
       const config = JSON.parse(await (await readFile(FILES.config)).text());
       easyWide = config.easy_wide === true;  // Light's folder says so ; Standard's and Thorough's never do
+      globalThis.NitpickySpell.setRereadKnown(easyWide);
       const decode = globalThis.NitpickyTagger.verbDecoder(await (await readFile(FILES.verbs)).text());
       const bytes = new Uint8Array(await (await readFile(FILES.model)).arrayBuffer());
       const session = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
@@ -293,6 +294,32 @@ globalThis.NitpickyGrammar = (() => {
     return own;
   }
 
+  // Verbs that agree with their subject, the subjects that take the plural one, and "Where you going": correct's misread()
+  const AGREES = new Set(["am", "is", "are", "was", "were", "has", "have", "do", "does", "don't"]), PLURAL_SUBJECTS = new Set(["i", "you", "we", "they"]);
+  const ASKS_WHERE = /^ (?:you|they|we) [a-z]+ing\b/i;
+  // Words whose "to" takes an -ing form ("I look forward to seeing you").
+  const TO_ING = new Set("forward used close closer committed dedicated addicted opposed accustomed devoted objected object admitted resorted accustom similar contribute contributes contributed contributing closest addition lead leads leading prior".split(" "));
+  const MONTHS = new Set("January February March April May June July August September October November December".split(" "));
+  const DAY = /^ \S+ (?:the )?[0-9]{1,2}(?:st|nd|rd|th)?\b/;  // a month and its day: "febuary 3rd"
+  const BE = new Set(["am", "is", "are", "was", "were"]), PRONOUNS = new Set(["i", "he", "she", "it", "we", "you", "they"]);
+
+  // A sentence of a text with no capitals as the taggers read it: a capital first, "I", a full stop. A tagger makes one edit a word at a time, and spent it
+  // on the capital ("its raining" -> "Its raining"). Every character keeps its place.
+  function dressed(sentence) {
+    const text = sentence.replace(/(?<![\p{L}\p{N}_'’@#/.-])i(?![\p{L}\p{N}_@#/.-])/gu, "I"), up = text.slice(0, 1).toUpperCase();
+    return (up.length === 1 ? up + text.slice(1) : text) + (/[\p{L}\p{N}]$/u.test(text) ? "." : "");
+  }
+  // The edits a `dressed` sentence got, on the writer's own `size` characters: in small letters, none on the added full stop.
+  const undressed = (size, edits) => edits.filter((e) => e.start < size).map((e) => {
+    const replacement = e.replacement.toLowerCase();
+    return { ...e, end: Math.min(e.end, size), replacement: e.end > size ? replacement.replace(/[.!?]+$/, "") : replacement };
+  });
+  // "he is lisening" -> "he listening" took a word the sentence needs: after a pronoun, only the -ing word changes.
+  function keepsBe(src, e) {
+    const [be, word, more] = src.slice(e.start, e.end).split(" ");
+    return word !== undefined && more === undefined && BE.has(be) && !e.replacement.includes(" ") && e.replacement.endsWith("ing")
+      && PRONOUNS.has(src.slice(0, e.start).toLowerCase().trim().split(/\s+/).at(-1)) ? { ...e, start: e.start + be.length + 1 } : e;
+  }
   // easy_merge.merge's flag 10 (SPELL_FIRST "nonword"): a clitic alone is no word, so "dotn" -> "n't" is a model edit that isn't one.
   const CLITICS = new Set(["n't", "'s", "'re", "'ve", "'ll", "'d", "'m"]);
 
@@ -308,9 +335,11 @@ globalThis.NitpickyGrammar = (() => {
     const settings = { keepConfidence: 0, minErrorProb: 0.6, iterations: 5 };
     const tagger = thorough ? await loadLarge() : engine;
     // rule "grammar-model" off: its edits are dropped (it still reads the sentence, for the heads and the spelling layer's context)
-    const [proposed] = await tagger.correct([sentence], settings), edits = on(R, "grammar-model") ? proposed : [];
-    // No edit adds or removes a quote mark: in a paragraph, a stray quote at a sentence's edge belongs to the next one.
     const S = globalThis.NitpickySpell, F = spelling ? S.flags() : {};
+    // a text with no capitals is read with them, its edits then made small
+    const bare = F.lower_guard && on(R, "lower-guard") && !caps, asRead = bare ? dressed(sentence) : sentence, undress = (list) => (bare ? undressed(sentence.length, list) : list);
+    const [proposed] = await tagger.correct([asRead], settings), edits = on(R, "grammar-model") ? undress(proposed) : [];
+    // No edit adds or removes a quote mark: in a paragraph, a stray quote at a sentence's edge belongs to the next one.
     // No model edit drops an affix ("affix"); in a sentence in another language ("foreign") none changes a word the dictionary
     // lacks and the spelling layer stays off. "foreign_text": the same when the whole message is in another language.
     let alien = F.foreign && on(R, "foreign") && S.foreign(sentence);
@@ -329,7 +358,7 @@ globalThis.NitpickyGrammar = (() => {
       && !RN.editGated(sentence, e, R);  // Gates (b) a/an by sound, (c) repeated words, (d) discourse markers (rules-new.js)
     const spells = spelling && !alien && on(R, "spelling");
     const soundOn = sound && on(R, "soundalike"), possessiveOn = possessive && on(R, "possessive"), contextOn = F.context && on(R, "context");
-    const words = globalThis.NitpickyWordSplit.words(sentence);
+    const words = globalThis.NitpickyWordSplit.words(asRead);
     const listOf = ["$START", ...words.map((w) => w[0])];
     // Thorough (consolidate.setup("thorough")): the large model only makes the main edits; the heads' vectors, the spelling layer's label
     // probabilities and keep reads are the main model's (as in Python), so it reads the sentence too (one pass).
@@ -341,23 +370,25 @@ globalThis.NitpickyGrammar = (() => {
     // keep_rerank (spell.js): the $KEEP probability of this tier's tagger at the word, in each candidate sentence. `keep.batch` reads all the
     // sentence's unknown words in ONE tagger batch (a sentence not read before; none when all were); asked again for the second spelling pass,
     // answered from here.
-    const keepId = shared.config.label2id[shared.config.keep_label], asked = new Map(), key = (s, start) => JSON.stringify([s, start]);
+    // A word that only wants its capital is the right word too, where the writer has it ("gmail") and where it opens a sentence ("hello there!").
+    const keepId = shared.config.label2id[shared.config.keep_label], capitalId = shared.config.label2id.$TRANSFORM_CASE_CAPITAL, asked = new Map(), key = (s, start) => JSON.stringify([s, start]);
+    let own = sentence;  // the writer's sentence, with the fixes made before the spelling layer's last pass
     const readKeeps = async (asks) => {
       const todo = new Map();
       for (const { sentences, start } of asks) for (const s of sentences) if (!asked.has(key(s, start))) todo.set(key(s, start), [s, start]);
-      const wanted = [...todo.values()], words = wanted.map(([s]) => globalThis.NitpickyWordSplit.words(s));
+      const wanted = [...todo.values()], words = wanted.map(([s]) => globalThis.NitpickyWordSplit.words(/[\p{L}\p{N}]$/u.test(s) ? `${s}.` : s));  // a sentence left open is read with its full stop: the one the tagger wants there would count against the last word ("i lost my wallet")
       if (wanted.length) {
         const got = await engine.labelsOf(words.map((w) => ["$START", ...w.map((x) => x[0])]));
         wanted.forEach(([s, start], n) => {
           const at = words[n].findIndex(([, a, b]) => a <= start && start < b);
-          asked.set(key(s, start), at >= 0 && got[n]?.[at] ? got[n][at].get(keepId) || 0 : 0);
+          asked.set(key(s, start), at >= 0 && got[n]?.[at] ? (got[n][at].get(keepId) || 0) + ((s === own || S.opensSentence(s.slice(0, start))) && got[n][at].get(capitalId) || 0) : 0);
         });
       }
       return asks.map(({ sentences, start }) => sentences.map((s) => asked.get(key(s, start))));
     };
     const keep = spelling && context && S.bf().keep_rerank ? Object.assign(async (sentences, start) => (await readKeeps([{ sentences, start }]))[0], { batch: readKeeps }) : null;
     const d = spells ? docOf(sentence, doc) : null;
-    const cands = soundOn && at ? sound.candidates(sentence, words, at) : [];
+    const cands = soundOn && at ? sound.candidates(asRead, words, at) : [];
     // Thorough mode's voice guard: its verb-form changes inside quotes or in dialect are offered, not applied.
     const held = thorough && on(R, "dialect") ? edits.filter((e) => voiceHeld(sentence, e)) : [];
     // easy_merge.merge reads each model's output as text and takes its span edits (word-level, side-by-side changes as one), so
@@ -365,10 +396,10 @@ globalThis.NitpickyGrammar = (() => {
     const asSpans = (list) => globalThis.NitpickyLLM.spanEdits(sentence, apply(sentence, list)).map(({ start, end, replacement }) => ({ start, end, replacement }));
     // a model edit that only passes the quote guard through rule "stray-quote"'s exception is that rule's
     const stray = (e) => on(R, "quote-marks") && on(R, "stray-quote") && quoteMarks(sentence.slice(e.start, e.end)) !== quoteMarks(e.replacement);
-    const modelSpans = asSpans(edits.filter((e) => !held.includes(e)));
+    const modelSpans = globalThis.NitpickyLLM.wordsApart(sentence, asSpans(edits.filter((e) => !held.includes(e))), (w) => !spelling || S.known(w));
     // The model deleted both copies of a repeated word ("is is" -> ""): it garbled the sentence, so none of its edits is kept
     const garbled = RN.ruleOn("gate_repeat", R) && modelSpans.some((e) => RN.dropsPair(sentence, e));
-    const main = (garbled ? [] : modelSpans).filter(sameQuotes).map((e) => agree(sentence, e, cands)).map((e) => ({ rule: stray(e) ? "stray-quote" : "grammar-model", ...e }));
+    const main = (garbled ? [] : modelSpans).filter(sameQuotes).map((e) => agree(sentence, keepsBe(sentence, e), cands)).map((e) => ({ rule: stray(e) ? "stray-quote" : "grammar-model", ...e }));
     // Flag 10: on a word missing from the dictionary, the spelling layer's sure fix goes first where the model's own replacement
     // there isn't a word ("dotn" -> "n't"); a model's real word keeps its span.
     const over = (e, f) => (e.start < f.end && f.start < e.end) || e.start === f.start;
@@ -376,39 +407,92 @@ globalThis.NitpickyGrammar = (() => {
     const junk = (e) => !(e.replacement.match(/[A-Za-z']+/g) || ["-"]).every(word);
     // The semi and split rules and the apostrophe rule: sure fixes, before the spelling layer and over the models (easy_merge.merge's pre_edits)
     // "spell-first": the spelling layer's edit took a model edit's place; else it is "spelling"
-    const spellFirst = (spells && F.spell_first && on(R, "spell-first") ? await S.editsAsync(sentence, [], d, true, context, keep, R) : [])
+    const spellFirst = (spells && F.spell_first && on(R, "spell-first") ? await S.editsAsync(sentence, [], d, true, context, keep, R, false) : [])
       .filter((f) => !main.some((e) => over(e, f) && !junk(e) && !(e.start === f.start && e.end === f.end && S.ownEnding(sentence.slice(e.start, e.end), e.replacement, f.replacement))))
       .map((f) => ({ ...f, rule: main.some((e) => over(e, f)) ? "spell-first" : "spelling" }));
     // The apostrophe fix ("im" -> "I'm") keeps a capital a model gave the same word
     // (a contraction fix inside a larger model edit goes into that edit: rules_new.fold_contractions)
     const [pre0, main2, spell2] = RN.foldContractions(sentence, RN.preEdits(sentence, R, caps), main, spellFirst);
-    const pre = RN.keepModelCapital(sentence, pre0, [...main2, ...spell2]);
-    const table = RN.phraseEdits(sentence, R, caps, [...main2, ...spell2]).filter((e) => !pre.some((p) => over(p, e)));  // the table's fixes, over the models'
+    const phrases = RN.phraseEdits(sentence, R, caps, [...main2, ...spell2]);
+    const pre = RN.keepModelCapital(sentence, pre0, [...main2, ...spell2])
+      .filter((p) => !(RN.irregularTable().has(sentence.slice(p.start, p.end).toLowerCase()) && phrases.some((e) => over(p, e))));  // "a womans hat" is "a woman's hat", not "a women hat"
+    const table = phrases.filter((e) => !pre.some((p) => over(p, e)));  // the table's fixes, over the models'
     pre.push(...table);
     const first = [...pre, ...spell2.filter((f) => !pre.some((p) => over(p, f)))];
-    const kept = [...first, ...main2.filter((e) => !first.some((f) => over(e, f)) && !RN.echoes(sentence, e, table))];
+    // The model read the misspelled word: its "is" for "are" after "Yuo" agrees with nothing once that is "You". And "Where you going?" asks where, not were.
+    const misread = (e) => {
+      const old = sentence.slice(e.start, e.end).toLowerCase(), next = e.replacement.toLowerCase();
+      const rest = sentence.slice(e.end), base = old.trimEnd(), tail = next.trimEnd(), after = e.start + base.length + 1;
+      // "a dentist appointment" is right as it is
+      if (next === `${old}'s` && /^\s*ap\S*.*ointment/s.test(rest)) return true;
+      if (next && old.split(" ").some((w) => S.isSlang(w) && !next.includes(w))) return true;
+      // "gave me sum money": no "a" before the table's "some"
+      if ([" a", " an"].some((a) => tail === base + a) && phrases.some((f) => f.start === after)) return true;
+      // "I not know": the table adds the "do"
+      if ([" do", " did"].some((a) => tail === base + a) && phrases.some((f) => f.start === e.end || f.start === e.end + 1)) return true;
+      // "and why did she gave her away": one fix is enough, the table's "give"
+      if (old.trim() === "did" && !next.trim() && phrases.some((f) => f.start >= e.end && f.start <= e.end + 8)) return true;
+      // "be quite please" and "ask a questions", where the table's fix leaves "please" and "a" right
+      if (old === "please" && next === "pleased" && phrases.some((f) => f.end + 1 === e.start)) return true;
+      if (!next.trim() && ["a", "an"].includes(old.trim()) && phrases.some((f) => f.start === e.end || f.start === e.end + 1)) return true;
+      // "move it to thrusday": no "too" before a name
+      if (old === "to" && next === "too" && spelling && S.nameNext(rest)) return true;
+      // "in febuary 1998": "on" is for a day
+      if (old === "in" && next === "on" && first.some((f) => f.start === e.end + 1 && MONTHS.has(f.replacement)) && !DAY.test(rest)) return true;
+      // "I want to go to spaen": no "a Spain"
+      if ([" a", " an", " the"].some((a) => tail === base + a && first.some((f) => f.start === after && spelling && S.isName(f.replacement) && !(a === " the" && f.replacement.endsWith("s"))))) return true;
+      // "uncomfortable to leave": "leaving" would take the "to" away too; it only follows "looking forward to" and the like
+      const before = sentence.slice(0, e.start).toLowerCase().trim().split(/\s+/);
+      if (next.endsWith("ing") && !old.endsWith("ing") && before.at(-1) === "to" && !TO_ING.has(before.at(-2))) return true;
+      // "He is lisening": nothing is wrong with "is" once the word after it is "listening"
+      if (!next.trim() && AGREES.has(old.trim()) && first.some((f) => f.start >= e.end && f.start <= e.end + 1 && f.replacement.endsWith("ing"))) return true;
+      return (old === "where" && next === "were" && ASKS_WHERE.test(sentence.slice(e.end)))
+        || (AGREES.has(old) && AGREES.has(next) && first.some((f) => f.end + 1 === e.start && PLURAL_SUBJECTS.has(f.replacement.toLowerCase())));
+    };
+    const kept = RN.mend(sentence, [...first, ...main2.filter((e) => !misread(e) && !first.some((f) => over(e, f)) && !RN.echoes(sentence, e, table))]);
     const spans = () => kept.map((e) => [e.start, e.end]);
     const free = (e) => !spans().some(([a, b]) => (e.start < b && a < e.end) || e.start === a);
-    for (const e of on(R, "soundalike") ? RN.whoseEdits(sentence) : []) if (free(e)) kept.push(e);  // "Who's car is" -> "Whose"
-    for (const e of soundOn ? sound.edits(sentence, cands, R) : []) if (free(e)) kept.push({ ...e, rule: "soundalike" });
-    for (const e of possessiveOn && at ? possessive.edits(sentence, possessive.candidates(sentence, words, at)) : []) if (free(e)) kept.push({ ...e, rule: "possessive" });
+    for (const e of on(R, "soundalike") ? RN.whoseEdits(sentence) : []) if (!misread(e) && free(e)) kept.push(e);  // "Who's car is" -> "Whose"
+    for (const e of soundOn ? undress(sound.edits(asRead, cands, R)) : []) if (!misread(e) && free(e)) kept.push({ ...e, rule: "soundalike" });
+    for (const e of possessiveOn && at ? undress(possessive.edits(asRead, possessive.candidates(asRead, words, at))) : []) if (free(e)) kept.push({ ...e, rule: "possessive" });
     const others = [];  // the easy model's edits outside its sure kinds: `maybe`, below
     if (easy && on(R, "easy-model")) {
-      const [easyEdits] = await easy.correct([sentence], settings);
+      const easyEdits = undress((await easy.correct([asRead], settings))[0]);
       const before = (e) => lastWord(sentence.slice(0, e.start));
       for (const e of asSpans(easyEdits).filter(sameQuotes).map((x) => agree(sentence, x, cands))) {
-        if (easyKind(sentence.slice(e.start, e.end), e.replacement, before(e), sentence.slice(e.end), R) && free(e) && !RN.echoes(sentence, e, table)) {
+        if (easyKind(sentence.slice(e.start, e.end), e.replacement, before(e), sentence.slice(e.end), R) && !misread(e) && free(e) && !RN.echoes(sentence, e, table)) {
           // a run-on split by a lone stop is rule "split-stops", the easy model's other edits "easy-model"
           const lone = on(R, "split-stops") && loneStop(sentence.slice(e.start, e.end), e.replacement, before(e), sentence.slice(e.end));
           kept.push(e.rule === "soundalike" ? e : { ...e, rule: lone ? "split-stops" : "easy-model" });
         } else if (!RN.echoes(sentence, e, table)) others.push(e);
       }
     }
-    if (spells) kept.push(...(await S.editsAsync(sentence, spans(), d, true, context, keep, R)).map((e) => ({ ...e, rule: "spelling" })));  // Document counts + the typo guard
+    if (spells) {  // Document counts + the typo guard
+      // an edit that only gives a word its capital doesn't stop the word's fix ("wat" -> "Wat": "What")
+      const capital = (e) => { const old = sentence.slice(e.start, e.end); return /^[A-Za-z]+$/.test(old) && old !== e.replacement && old.toLowerCase() === e.replacement.toLowerCase(); };
+      const capitals = kept.filter(capital);
+      kept.splice(0, kept.length, ...kept.filter((e) => !capital(e)));
+      const made = kept.map((e) => [e.start, e.end, e.replacement]);
+      own = S.withEdits(sentence, made)[0];
+      const fixes = (await S.editsAsync(sentence, made, d, true, context, keep, R)).map((e) => ({ ...e, rule: "spelling" }));
+      for (const c of capitals) {
+        const f = fixes.find((x) => c.start < x.end && x.start < c.end);
+        if (f) f.replacement = f.replacement[0].toUpperCase() + f.replacement.slice(1);
+        else kept.push(c);
+      }
+      kept.push(...fixes);
+    }
     if (!alien && on(R, "contractions")) kept.push(...contractionEdits(sentence, spans()));
+    // "how old is you brother": once "you" is "your", nothing asks for "are"
+    const typedAs = (e) => sentence.slice(e.start, e.end).toLowerCase(), your = kept.filter((e) => typedAs(e) === "you" && e.replacement.toLowerCase() === "your").map((e) => e.start);
+    kept.splice(0, kept.length, ...kept.filter((e) => !(your.includes(e.end + 1) && ["is are", "was were"].includes(`${typedAs(e)} ${e.replacement.toLowerCase()}`))));
     const left = others.filter(free);
     trace.edits(kept);
-    const fixed = tidy(sentence, apply(sentence, kept), R, trace);
+    let fixed = tidy(sentence, apply(sentence, kept), R, trace);
+    if (fixed !== sentence) {  // the table again, on the words the other fixes made: "yuor welcome" -> "your welcome" -> "you're welcome"
+      fixed = apply(fixed, RN.phraseEdits(fixed, R, caps, []).filter((e) => e.rule === "phrases"));
+      trace.step(fixed, "phrases");
+    }
     // Sure full stops and commas in long run-ons go in. Its flags (a 25+ word stretch left, and the best spot to break it) come back
     // as `flagged`, the sentence with those breaks filled in; llm-engine.js shows the difference as optional clarity suggestions.
     const low = F.lower_guard && on(R, "lower-guard") && !caps ? (t) => t.toLowerCase() : (t) => t;  // All-lowercase writing is the writer's style (held edits only; caseRules does it for the text)

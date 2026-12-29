@@ -204,13 +204,16 @@ pub fn refused(s: &Settings) -> Option<String> {
     }
     for keys in all {
         let Ok(k) = keys.parse::<Shortcut>() else {
-            return Some(format!("\"{keys}\" isn't a key combination Nitpicky can read. Try one like Ctrl+Shift+N."));
+            return Some(format!("\"{keys}\" isn't a key combination Nitpicky can read. Try one like Ctrl+Alt+Enter."));
         };
         if !k.mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER) {
             return Some(format!("{keys} needs Ctrl, Alt or the Windows key in it, or it would take that key from your typing."));
         }
         if (k.mods == Modifiers::CONTROL || k.mods == Modifiers::ALT) && EDITING.contains(&k.key) {
             return Some(format!("{keys} is a shortcut apps already use (copy, paste, save, a menu…). Add Shift or another key to it."));
+        }
+        if "Ctrl+Shift+N".parse::<Shortcut>().is_ok_and(|n| n == k) {
+            return Some(format!("{keys} opens a private window in browsers. Pick a different shortcut."));
         }
         parsed.push(k);
     }
@@ -317,8 +320,8 @@ mod tests {
         os(&s.check_shortcut).unwrap(); // another program holds it
         let notices = register_each(&s, &mut os);
         assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(notices[0].contains("Ctrl+Shift+N") && notices[0].contains("another program"), "{}", notices[0]);
-        assert!(taken.contains("Ctrl+Shift+Alt+N"), "the pause shortcut wasn't registered");
+        assert!(notices[0].contains("Ctrl+Alt+Enter") && notices[0].contains("another program"), "{}", notices[0]);
+        assert!(taken.contains("Ctrl+Shift+Alt+Enter"), "the pause shortcut wasn't registered");
         // One that can't be read says so.
         let odd = Settings { pause_shortcut: "Ctrl+Shift+".into(), ..s };
         let notices = register_each(&odd, |k| if k.ends_with('+') { Err(Refused::Unreadable) } else { Ok(()) });
@@ -342,7 +345,7 @@ mod tests {
         assert!(notices[0].contains("dictate") && notices[0].contains("Ctrl+Shift+Space") && notices[0].contains("another program"), "{}", notices[0]);
         // the key is checked like the others, and must differ from them
         assert_eq!(refused(&on), None);
-        let same = Settings { dictation: crate::settings::Dictation { shortcut: "Ctrl+Shift+N".into(), ..on.dictation.clone() }, ..on.clone() };
+        let same = Settings { dictation: crate::settings::Dictation { shortcut: "Ctrl+Alt+Enter".into(), ..on.dictation.clone() }, ..on.clone() };
         assert!(refused(&same).unwrap().contains("same"));
         let plain = Settings { dictation: crate::settings::Dictation { shortcut: "Space".into(), ..on.dictation.clone() }, ..on.clone() };
         assert!(refused(&plain).unwrap().contains("Ctrl, Alt"), "a plain key would take typing");

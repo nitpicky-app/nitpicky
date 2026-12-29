@@ -107,7 +107,9 @@ impl Trace {
         diff_groups(&self.src, &self.text)
             .into_iter()
             .map(|(a, b, c, d)| {
-                let rule = self.marks.iter().find(|(s, e, _)| *s <= d && c <= *e).map_or(DEFAULT, |m| m.2.as_str());
+                // a word that goes leaves a space, which may be on the mark's other side
+                let near = usize::from(c == d);
+                let rule = self.marks.iter().find(|(s, e, _)| *s <= d && c <= *e).or_else(|| self.marks.iter().find(|(s, e, _)| *s <= d + near && c <= *e + near)).map_or(DEFAULT, |m| m.2.as_str());
                 Owner(a, b, rule.to_string())
             })
             .collect()
@@ -118,9 +120,10 @@ impl Trace {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Owner(pub usize, pub usize, pub String);
 
-/// The rule of the first owner inside `start..end`: how a suggestion (a widened diff of the same texts) finds its rule.
+/// The rule of the first owner inside `start..end` (else of the first it overlaps: a word that goes takes the space before it or the one after): how a
+/// suggestion (a widened diff of the same texts) finds its rule.
 pub fn rule_of(owners: &[Owner], start: usize, end: usize) -> &str {
-    owners.iter().find(|o| start <= o.0 && o.1 <= end).map_or(DEFAULT, |o| o.2.as_str())
+    owners.iter().find(|o| start <= o.0 && o.1 <= end).or_else(|| owners.iter().find(|o| start < o.1 && o.0 < end)).map_or(DEFAULT, |o| o.2.as_str())
 }
 
 #[cfg(test)]

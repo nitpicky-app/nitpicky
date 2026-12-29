@@ -213,7 +213,7 @@ assert.strictEqual(M.bestOf(Array.from({ length: 30 }, (_, i) => [`w${i}`, -i]))
     await check.runOn(fake, text, text, keep);
     const one = { ...log };
     assert.ok(one.mlm > 0, "the word is read by the model");
-    assert.strictEqual(one.encodes, 1, "a text is encoded once per run");
+    assert.strictEqual(one.encodes, 2, "a text is encoded once per run, and once more after a space when it opens in lowercase");
     const first = check.runOn(fake, text, text, keep), second = check.runOn(fake, text, text, keep);
     await assert.rejects(first, (e) => e.stale === true && /newer text/.test(e.message));
     await second;

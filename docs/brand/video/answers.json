@@ -1,0 +1,129 @@
+{
+ "The grammar checker that leaves you're voice alone": [
+  {
+   "end": 38,
+   "reason": "“Your” means belonging to you.",
+   "replacement": "your",
+   "rule": "soundalike",
+   "start": 32,
+   "type": "grammar"
+  }
+ ],
+ "I finaly finished building the shelves. There a bit crooked but better than a pile of books on floor, and the cat have already claimed the top one.": [
+  {
+   "end": 8,
+   "reason": "This isn't in the dictionary, so it's probably a typo.",
+   "replacement": "finally",
+   "rule": "grammar-model",
+   "start": 2,
+   "type": "grammar"
+  },
+  {
+   "end": 45,
+   "reason": "“They’re” is short for “they are”.",
+   "replacement": "They're",
+   "rule": "soundalike",
+   "start": 40,
+   "type": "grammar"
+  },
+  {
+   "end": 95,
+   "reason": "A word looks missing here.",
+   "replacement": "on the ",
+   "rule": "grammar-model",
+   "start": 92,
+   "type": "grammar"
+  },
+  {
+   "end": 118,
+   "reason": "This is the right word in the wrong form.",
+   "replacement": "has",
+   "rule": "easy-model",
+   "start": 114,
+   "type": "grammar"
+  }
+ ],
+ "Basically what happened is that the oven stopped working about halfway through, which meant that I had to finish the cake at my neighbor's place, and she ended up eating about half of it before I even got home.": [],
+ "Basically what happened was that the oven broke around the halfway point, so I had to finish the cake at my neighbor's house, and she ended up eating about half of it before I even got home.": [],
+ "Running late, sorry. Start without me. I'll be there at eleven. Save me a bagel.": [],
+ "The basil likes it's spot by the window. Water the fern every two days and the cactus once a month.": [
+  {
+   "end": 20,
+   "reason": "“Its” means belonging to it.",
+   "replacement": "its",
+   "rule": "soundalike",
+   "start": 16,
+   "type": "punctuation"
+  }
+ ],
+ "The basil likes its spot by the window. Water the fern every two days and the cactus once a month. We're back on sunday night.": [
+  {
+   "end": 119,
+   "reason": "Names, titles and abbreviations take a capital letter.",
+   "replacement": "Sunday",
+   "rule": "grammar-model",
+   "start": 113,
+   "type": "grammar"
+  }
+ ],
+ "The tickets are a bit pricey, but the seats are right by the stage. Tell me by Friday if you want one.": [],
+ "The tickets are a bit expensive, but the seats are right by the stage. Tell me by Friday if you want one.": [],
+ "The grammar checker that leaves your voice alone": [],
+ "I finally finished building the shelves. There a bit crooked but better than a pile of books on floor, and the cat have already claimed the top one.": [
+  {
+   "end": 46,
+   "reason": "“They’re” is short for “they are”.",
+   "replacement": "They're",
+   "rule": "soundalike",
+   "start": 41,
+   "type": "grammar"
+  },
+  {
+   "end": 96,
+   "reason": "A word looks missing here.",
+   "replacement": "on the ",
+   "rule": "grammar-model",
+   "start": 93,
+   "type": "grammar"
+  },
+  {
+   "end": 119,
+   "reason": "This is the right word in the wrong form.",
+   "replacement": "has",
+   "rule": "easy-model",
+   "start": 115,
+   "type": "grammar"
+  }
+ ],
+ "The basil likes its spot by the window. Water the fern every two days and the cactus once a month.": [],
+ "The basil likes its spot by the window. Water the fern every two days and the cactus once a month. We're back on Sunday night.": [],
+ "I finally finished building the shelves. They're a bit crooked but better than a pile of books on floor, and the cat have already claimed the top one.": [
+  {
+   "end": 98,
+   "reason": "A word looks missing here.",
+   "replacement": "on the ",
+   "rule": "grammar-model",
+   "start": 95,
+   "type": "grammar"
+  },
+  {
+   "end": 121,
+   "reason": "This is the right word in the wrong form.",
+   "replacement": "has",
+   "rule": "grammar-model",
+   "start": 117,
+   "type": "grammar"
+  }
+ ],
+ "I finally finished building the shelves. They're a bit crooked but better than a pile of books on the floor, and the cat have already claimed the top one.": [
+  {
+   "end": 125,
+   "reason": "This is the right word in the wrong form.",
+   "replacement": "has",
+   "rule": "grammar-model",
+   "start": 121,
+   "type": "grammar"
+  }
+ ],
+ "I finally finished building the shelves. They're a bit crooked but better than a pile of books on the floor, and the cat has already claimed the top one.": []
+}

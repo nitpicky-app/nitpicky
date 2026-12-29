@@ -34,6 +34,14 @@
     const done = async () => { await until(() => !D.state()); await wait(20); };
     const reset = async () => { if (D.state()) { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await done(); } asked.length = 0; copied.length = 0; settle(); };
     const original = plain.value;
+    // The furthest right the pill's edge gets from the box's, frame by frame until its animations end, and where it rests: 8 px inside the box, or level with its edge when there is only room under it.
+    const edge = () => pill.getBoundingClientRect().right - plain.getBoundingClientRect().right;
+    const follow = async () => {
+      let most = -Infinity;
+      for (const end = performance.now() + 600; performance.now() < end;) { most = Math.max(most, edge()); await new Promise(requestAnimationFrame); }
+      return { most, rest: edge() };
+    };
+    const inside = ({ most, rest }) => most < .5 && (Math.abs(rest + 8) < 1 || Math.abs(rest) < 1);
 
     try {
       plain.focus();
@@ -48,6 +56,44 @@
       const m = mic.getBoundingClientRect(), p = pill.getBoundingClientRect();
       check("it sits left of the pill, on its middle line, apart from it", m.right <= p.left && p.left - m.right < 12 && Math.abs(m.top + m.height / 2 - (p.top + p.height / 2)) < 2, JSON.stringify([m, p]));
       check("and is a labelled button", mic.tagName === "BUTTON" && mic.getAttribute("aria-label") === "Dictate");
+
+      // ---- In the bar and small: while it grows, shrinks and changes state, the pill never passes the box's right edge
+      for (const mode of ["bar", "type"]) {
+        live(mode);
+        await wait(60);
+        mic.click();
+        await until(() => !!D.state());
+        await wait(50);
+        event({ state: "listening", level: .5, seconds: 0 });  // while the bar is still growing
+        const start = await follow();
+        check(`${mode}: the bar stays in its corner when listening starts at once`, inside(start), JSON.stringify(start));
+        if (mode === "bar") {
+          const [bar, box, p, clock, stop] = [pill, $(".dict-words"), $(".dict-words p"), $(".dict-clock"), $(".dict-stop")].map((e) => e.getBoundingClientRect());
+          const middle = (r) => r.top + r.height / 2;
+          check("with a short line the clock and the stop button are at the bar's right end", bar.right - stop.right < 12 && stop.left - clock.right < 14, `${bar.right} ${stop.right} ${clock.right}`);
+          check("and one line sits in the middle of the bar", Math.abs(middle(p) - middle(box)) < 1 && Math.abs(middle(p) - middle(bar)) < 1.5, `${middle(p)} ${middle(box)} ${middle(bar)}`);
+          event({ state: "listening", level: .5, seconds: 5, settled: "one more word ".repeat(20), guessing: "" });
+          await wait(300);
+        }
+        event({ state: "writing" });
+        await wait(20);
+        if (mode === "bar") {
+          const [box, p] = [$(".dict-words"), $(".dict-words p")].map((e) => e.getBoundingClientRect());
+          check("after scrolled words, Writing… is in the middle at once", $(".dict-words p").textContent === "Writing…" && Math.abs(p.top + p.height / 2 - box.top - box.height / 2) < 1, `${p.top} ${p.height} ${box.top} ${box.height}`);
+        }
+        await wait(20);
+        event({ state: "result", text: "Yes.", level: "b" });
+        const end = await follow();
+        check(`${mode}: and when the text goes in`, inside(end) && !D.state(), JSON.stringify(end));
+        plain.value = original;
+        plain.dispatchEvent(new Event("input", { bubbles: true }));
+        await wait(700);
+        caretEnd(plain);
+        await until(() => !mic.hidden);
+      }
+      live("bar");
+      await wait(60);
+      await reset();
 
       // ---- In the bar
       await press();

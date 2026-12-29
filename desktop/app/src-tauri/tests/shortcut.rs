@@ -13,22 +13,20 @@ use ui::{click, click_held, front, screen_locked, window_of, App, TestSettings};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, SendInput, UnregisterHotKey, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
-    VIRTUAL_KEY, VK_CONTROL, VK_SHIFT,
+    RegisterHotKey, SendInput, UnregisterHotKey, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+    VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_RETURN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetForegroundWindow, IsWindowVisible, WindowFromPoint, GA_ROOT};
-
-const N: VIRTUAL_KEY = VIRTUAL_KEY(b'N' as u16);
 
 fn visible(w: HWND) -> bool {
     unsafe { IsWindowVisible(w).as_bool() }
 }
 
-/// Ctrl+Shift+N (the default check shortcut) in one SendInput batch.
+/// Ctrl+Alt+Enter (the default check shortcut) in one SendInput batch.
 fn press_check_shortcut() {
     let key = |vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: flags, ..Default::default() } } };
     let (down, up) = (KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP);
-    let inputs = [key(VK_CONTROL, down), key(VK_SHIFT, down), key(N, down), key(N, up), key(VK_SHIFT, up), key(VK_CONTROL, up)];
+    let inputs = [key(VK_CONTROL, down), key(VK_MENU, down), key(VK_RETURN, down), key(VK_RETURN, up), key(VK_MENU, up), key(VK_CONTROL, up)];
     assert_eq!(unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) }, inputs.len() as u32);
 }
 
@@ -148,13 +146,13 @@ fn the_selection_panel_closes_with_its_close_button_and_when_the_writer_leaves()
     wait_until(Duration::from_secs(5), || !visible(panel)).expect("the panel stayed open with another window in front");
 }
 
-/// Holds Ctrl+Shift+N as another program would (RegisterHotKey on this thread) until dropped.
+/// Holds Ctrl+Alt+Enter as another program would (RegisterHotKey on this thread) until dropped.
 struct Held(bool);
 
 impl Held {
     fn check_shortcut() -> Held {
         // Already taken (the user's own Nitpicky, say): it is held either way.
-        Held(unsafe { RegisterHotKey(None, 0x4E50, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, N.0 as u32) }.is_ok())
+        Held(unsafe { RegisterHotKey(None, 0x4E50, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_RETURN.0 as u32) }.is_ok())
     }
 }
 
@@ -178,7 +176,7 @@ fn a_shortcut_another_program_holds_gives_a_notice_and_the_app_runs() {
     let mut app = App::start(&["--settings", settings.path()]);
     let mut notices = vec![];
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !notices.iter().any(|n: &String| n.contains("Ctrl+Shift+N")) {
+    while !notices.iter().any(|n: &String| n.contains("Ctrl+Alt+Enter")) {
         assert!(app.child.try_wait().unwrap().is_none(), "the app exited (another Nitpicky running?)");
         let left = deadline.saturating_duration_since(Instant::now());
         assert!(!left.is_zero(), "no notice for the taken shortcut within 20 s: {notices:?}");

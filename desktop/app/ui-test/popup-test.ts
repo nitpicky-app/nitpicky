@@ -24,7 +24,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // --- the stand-in for the Rust side
 const fresh = (): Settings => ({
   paused: false, never: ["slack.exe"], apps_on: [], boxes: [{ app: "outlook.exe", automation_id: "Body", class: "", name: "" }], check_new_apps: true,
-  check_shortcut: "Ctrl+Shift+N", pause_shortcut: "Ctrl+Shift+Alt+N", accept_shortcut: "Alt+Enter", grammar_dir: "C:\\nitpicky\\grammar", model_dir: "C:\\nitpicky\\models",
+  check_shortcut: "Ctrl+Alt+Enter", pause_shortcut: "Ctrl+Shift+Alt+Enter", accept_shortcut: "Alt+Enter", grammar_dir: "C:\\nitpicky\\grammar", model_dir: "C:\\nitpicky\\models",
   llama_server: null, grammar_model: "standard", theme: "match", rewriter: "2b", fast_rewrites: false, rules: {},
   dictionary: ["kubernetes"], ignored: [{ key: "a".repeat(40), original: "their is", replacement: "there is", context: "but their is a problem.", at: 5 }],
   dialect: "us", dialect_note: false, citations: false, readAloud: false, wordLookup: false, alwaysWordCount: false, voice: "alba", voiceSpeed: 1, shareFeedback: false, updateCheck: true,

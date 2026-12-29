@@ -5,9 +5,12 @@
   "name": "Grammar check",
   "description": "Fixes grammar slips such as verb forms, articles and word order.",
   "example": {
-   "text": "He is more taller than me.",
-   "on": "He is taller than me.",
-   "off": "He is more taller than me."
+   "text": "The people in the photo was my cousins.",
+   "on": "The people in the photo were my cousins.",
+   "off": "The people in the photo was my cousins.",
+   "isolate": [
+    "easy-model"
+   ]
   },
   "default": true,
   "apps": [
@@ -133,19 +136,15 @@
   "name": "Spelling reads the sentence",
   "description": "Uses the rest of the sentence to choose between possible spellings of a word.",
   "example": {
-   "text": "I need to cach the bus.",
-   "on": "I need to catch the bus.",
-   "off": "I need to cache the bus.",
-   "browser": {
-    "text": "I need to cach the bus.",
-    "isolate": [
-     "real-words",
-     "grammar-model",
-     "easy-model"
-    ],
-    "on": "I need to catch the bus.",
-    "off": "I need to cache the bus."
-   }
+   "text": "I like the soop.",
+   "on": "I like the soup.",
+   "off": "I like the scoop.",
+   "isolate": [
+    "grammar-model",
+    "easy-model",
+    "real-words",
+    "phrases"
+   ]
   },
   "default": true,
   "apps": [
@@ -159,9 +158,14 @@
   "name": "Typo patterns",
   "description": "Uses the way people usually mistype to find the word you meant, even when it is two or three letters away.",
   "example": {
-   "text": "That was incidently funny.",
-   "on": "That was incidentally funny.",
-   "off": "That was incidently funny."
+   "text": "The restront was full.",
+   "on": "The restaurant was full.",
+   "off": "The restront was full.",
+   "isolate": [
+    "grammar-model",
+    "easy-model",
+    "real-words"
+   ]
   },
   "default": true,
   "apps": [
@@ -430,7 +434,13 @@
   "example": {
    "text": "You shoul dn't worry about it.",
    "on": "You shouldn't worry about it.",
-   "off": "You should don't worry about it."
+   "off": "You shoul dn't worry about it.",
+   "isolate": [
+    "grammar-model",
+    "easy-model",
+    "spelling",
+    "phrases"
+   ]
   },
   "default": true,
   "apps": [
@@ -571,7 +581,7 @@
   "example": {
    "text": "tryna fix it lowkey",
    "on": "tryna fix it lowkey",
-   "off": "trend fix it lowkey"
+   "off": "tryna fix it low key"
   },
   "default": true,
   "apps": [
@@ -640,7 +650,7 @@
   "example": {
    "text": "Flamengo fez 21 faltas jogando contra o Boavista, quase o dobro do adversario.",
    "on": "Flamengo fez 21 faltas jogando contra o Boavista, quase o dobro do adversario.",
-   "off": "Flamengo fez 21 faults jogando contra o Boavista, quasi o dobro do adversarial."
+   "off": "Flamengo fez 21 faltas jogando contra o Boavista, quasi o dobro do adversarial."
   },
   "default": true,
   "apps": [
@@ -689,9 +699,9 @@
   "name": "Common web words",
   "description": "Leaves words that are rare in dictionaries but common online alone.",
   "example": {
-   "text": "Did you see the gow trailer?",
-   "on": "Did you see the gow trailer?",
-   "off": "Did you see the grow trailer?"
+   "text": "The mins went by fast.",
+   "on": "The mins went by fast.",
+   "off": "The minutes went by fast."
   },
   "default": true,
   "apps": [
@@ -705,9 +715,14 @@
   "name": "Abbreviations without vowels",
   "description": "Leaves short forms with no vowels, like pfp, alone.",
   "example": {
-   "text": "I have three tbrs on my shelf.",
-   "on": "I have three tbrs on my shelf.",
-   "off": "I have three tubes on my shelf."
+   "text": "My blns popped.",
+   "on": "My blns popped.",
+   "off": "My bins popped.",
+   "isolate": [
+    "grammar-model",
+    "easy-model",
+    "real-words"
+   ]
   },
   "default": true,
   "apps": [
@@ -739,9 +754,9 @@
   "name": "Words you use more than once",
   "description": "Leaves a made-up word alone when you use it again and capitalize it somewhere, since it is probably a name or a term.",
   "example": {
-   "text": "I love trubish. Trubish is my favorite.",
-   "on": "I love trubish. Trubish is my favorite.",
-   "off": "I love rubbish. Trubish is my favorite."
+   "text": "I love plumbis. Plumbis is my favorite.",
+   "on": "I love plumbis. Plumbis is my favorite.",
+   "off": "I love plumbs. Plumbis is my favorite."
   },
   "default": true,
   "apps": [
@@ -757,9 +772,9 @@
   "name": "Dialect endings",
   "description": "Leaves words written the way you say them, like livin' and rushin', alone.",
   "example": {
-   "text": "I'm tryin' my best.",
-   "on": "I'm tryin' my best.",
-   "off": "I'm trying' my best."
+   "text": "I'm fightin' for you.",
+   "on": "I'm fightin' for you.",
+   "off": "I'm fight in' for you."
   },
   "default": true,
   "apps": [
@@ -852,9 +867,13 @@
   "name": "AI-sounding words",
   "description": "Never adds words that sound AI-written, such as delve, leverage or furthermore.",
   "example": {
-   "text": "We need to leverge the data.",
-   "on": "We need to leverge the data.",
-   "off": "We need to leverage the data."
+   "text": "We need to use the data.",
+   "on": "We need to use the data.",
+   "off": "We need to leverage the data.",
+   "fed": "We need to leverage the data.",
+   "isolate": [
+    "word-swaps"
+   ]
   },
   "default": true,
   "apps": [

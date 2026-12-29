@@ -32,7 +32,7 @@ const SUFFIXES: [&str; 3] = ["ly", "ish", "ness"];
 
 /// spell.py risky: the fix changes the word's first letter or 3+ letters (apostrophes and spaces aside).
 pub(crate) fn risky(w: &str, c: &str) -> bool {
-    let (a, b) = (w.replace('\'', ""), c.replace(['\'', ' '], ""));
+    let (a, b) = (w.replace('\'', ""), c.replace(['\'', ' '], "").to_lowercase());
     a.chars().next() != b.chars().next() || osa_within(a.as_bytes(), b.as_bytes(), 2) > 2
 }
 static DIGITS: LazyLock<Regex> = LazyLock::new(|| re(r"^([A-Za-z]+)([0-9]+)$|^([0-9]+)([A-Za-z]+)$"));
@@ -51,7 +51,7 @@ const NO_STOP: [&str; 32] = [
 ];
 
 /// spelling_edits' `start`: no word before it, or a stop, closing marks and a space.
-fn opens_sentence(before: &[char]) -> bool {
+pub(crate) fn opens_sentence(before: &[char]) -> bool {
     let space = before.iter().rev().take_while(|c| c.is_whitespace()).count();
     let mut rest = before[..before.len() - space].iter().rev().skip_while(|c| matches!(c, '"' | '\'' | ')' | ']'));
     !before.iter().any(|&c| c == '_' || is_char(&ALNUM, c)) || space > 0 && rest.next().is_some_and(|c| matches!(c, '.' | '!' | '?'))
@@ -266,7 +266,136 @@ struct Place<'a, 'b> {
     chars: &'a [char],
     start: usize,
     end: usize,
+    /// the models' edits are known: a word they left may be read once more
+    last: bool,
     keep: Keep<'b>,
+}
+
+/// The second reading (`look_alikes`): a word is compared with words this common, this many times commoner than itself, at most this many;
+/// one replaces it when the tagger is unsure of the word (keep logit below LOW) and surer of the other by GAP.
+const REREAD_COMMON: f64 = 200.0;
+const REREAD_RATIO: f64 = 5.0;
+const REREAD_K: usize = 6;
+const REREAD_LOW: f64 = 3.5;
+const REREAD_GAP: f64 = 4.0;
+const REREAD_NEW: f64 = 5.9; // how sure the tagger must be of the other word itself
+const PAIR_MIN: f64 = 3.0;
+/// How much better the letters alone (`typed`) must explain one word than another: for swapped letters to need no reading, for a candidate to be
+/// left out of the reading, and for the layer's word to beat the model's.
+const SLIP_LEAD: f64 = 4.0;
+const LETTERS_GAP: f64 = 5.0;
+const OWN_LEAD: f64 = 3.0;
+// channel_pick: a rare word counts when the slip is this rare and long, and its letters lead every other word's by this much
+const CLEAR_COUNT: f64 = 2.0;
+const CLEAR_LEN: usize = 6;
+const CLEAR_TYPED: f64 = -8.0;
+const RARE_LEAD: f64 = 2.5;
+const RIVAL_TYPED: f64 = -9.0;
+/// Letters this far apart are a weak reason for a fix; a word is a part of another from this count
+const FAR: f64 = -7.0;
+const MADE_COUNT: f64 = 20.0;
+/// A capitalised word that opens a sentence is a slip and no name from this length, for a word this common, this near and this far ahead of the rest
+const NAME_MIN: usize = 5;
+const NAME_FAR: usize = 7;
+const NAME_LEN: f64 = 8.0;
+const NAME_COUNT: f64 = 20.0;
+const NAME_TYPED: f64 = -5.0;
+const NAME_LEAD: f64 = 4.0;
+// The picker's weights beside the channel's, fitted on real slips and their corrections
+const RANK_COUNT: f64 = 0.53;
+const RANK_CONTEXT: f64 = 0.67;
+const RANK_KEEP: f64 = 1.1;
+const DOUBLED: f64 = 2.8;
+const SAME_CONSONANTS: f64 = 1.8;
+const SAME_LETTERS: f64 = 1.5;
+const SAME_END: f64 = 1.3;
+const SURE: f64 = -1.39;
+const NEW_FIRST: f64 = -3.0;
+const POSSESSIVE: f64 = -8.0;
+/// ... and the reading the first plain word needs when a bolder one leads
+const PLAIN_KEEP: f64 = 0.8;
+
+
+
+
+
+
+
+
+/// shared/words.json, each a list of words:
+///   english          everyday words no neighbouring language writes the same way: they say a message is English (`foreign_with`)
+///   other_languages  everyday words of other languages that are no English word: two of them, a quarter of the words, and the text is not English
+///   slang            everyday online words the dictionary doesn't have: nobody who types "smol" or "rlly" means "symbol" or "ally" (added to spelling.json's chat list)
+///   listed_off       entries of the misspelling list that are words of their own, names, or slips of something else ("eles": "else")
+///   short_words      the one- and two-letter words a run-together word may hold ("alot"), and not "rd" or "es"
+///   names            names everybody writes: days, months, places, languages, holidays and the big apps. The dictionary's other names are never offered as a fix
+///   names_follow     a capitalized word after these is one of `names` or like them, rarely a person
+#[derive(serde::Deserialize)]
+struct Words {
+    english: List,
+    other_languages: List,
+    slang: List,
+    listed_off: List,
+    short_words: List,
+    names: List,
+    names_follow: List,
+}
+struct List(Vec<String>, HashSet<String>);
+impl<'de> serde::Deserialize<'de> for List {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let words: Vec<String> = String::deserialize(d)?.split(' ').map(String::from).collect();
+        let set = words.iter().cloned().collect();
+        Ok(List(words, set))
+    }
+}
+impl List {
+    /// in small letters or with a capital
+    fn has(&self, w: &str) -> bool {
+        self.1.contains(&w.to_lowercase())
+    }
+}
+static WORDS: LazyLock<Words> = LazyLock::new(|| serde_json::from_str(include_str!("../../../shared/words.json")).unwrap_or_else(|e| panic!("words.json: {e}")));
+
+/// `w` is a one- or two-letter word a moved space or a run-together word may leave.
+pub(crate) fn short_word(w: &str) -> bool {
+    WORDS.short_words.has(w)
+}
+
+/// `w` is everyday slang.
+pub(crate) fn slang(w: &str) -> bool {
+    WORDS.slang.has(w)
+}
+
+/// The same letters in another order ("ma", "am").
+pub(crate) fn swapped(a: &str, b: &str) -> bool {
+    let sorted = |s: &str| { let mut v = s.as_bytes().to_vec(); v.sort_unstable(); v };
+    sorted(a) == sorted(b)
+}
+
+/// Two neighbouring letters of `w` typed the other way round give `x`, apostrophes aside ("donw": "down", "cnat": "can't").
+fn slipped(w: &str, x: &str) -> bool {
+    let x = x.replace('\'', "");
+    w != x && w.len() == x.len() && swapped(w, &x) && osa_within(w.as_bytes(), x.as_bytes(), 1) == 1
+}
+
+/// `chars` with `edits` made, and where the character at `start`, outside them, is then.
+pub(crate) fn with_edits(chars: &[char], edits: &[Edit], start: usize) -> (Vec<char>, usize) {
+    let (mut out, mut at, mut to) = (Vec::with_capacity(chars.len()), 0, start);
+    let mut sorted: Vec<&Edit> = edits.iter().collect();
+    sorted.sort_by_key(|e| e.start);
+    for e in sorted {
+        if e.start < at {
+            continue;
+        }
+        out.extend_from_slice(&chars[at..e.start]);
+        out.extend(e.replacement.chars());
+        at = e.end;
+        if e.end <= start {
+            to = out.len() + start - e.end;
+        }
+    }
+    out.extend_from_slice(&chars[at..]);
+    (out, to)
 }
 
 /// spell.py channel_pick's order: the higher rank first, ties in string order (the same candidates always come out the same way).
@@ -274,11 +403,25 @@ fn rank_order(a: &(f64, &String), b: &(f64, &String)) -> std::cmp::Ordering {
     b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.1.cmp(b.1))
 }
 
+/// Two forms of one irregular verb: "knew" and "know".
+fn one_verb(a: &str, b: &str) -> bool {
+    static VERBS: LazyLock<Vec<Vec<String>>> = LazyLock::new(|| {
+        let data: serde_json::Value = serde_json::from_str(include_str!("../../../shared/irregulars.json")).expect("irregulars.json");
+        serde_json::from_value(data["verbs"].clone()).expect("verbs")
+    });
+    VERBS.iter().any(|v| v.iter().any(|x| x == a) && v.iter().any(|x| x == b))
+}
+
 /// spell.py same_word(): the same first letters (3 or more), then an ending each.
 fn same_word(a: &str, b: &str) -> bool {
     const ENDINGS: [&str; 18] = ["", "s", "es", "d", "ed", "ing", "r", "er", "ly", "y", "ies", "ied", "e", "n", "'s", "al", "ion", "or"];
     let n = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
     a != b && n >= 3 && ENDINGS.contains(&&a[n..]) && ENDINGS.contains(&&b[n..])
+}
+
+/// The same first five letters: which form of the word it is, only the sentence tells ("romantical": "romantic", "romantically").
+fn one_stem(a: &str, b: &str) -> bool {
+    a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count() >= 5
 }
 
 /// spell.py keep_ending() (SP "inflect"): of two forms of one word, the one with the typo's last two letters goes first ("senarios": "scenarios", not
@@ -317,7 +460,6 @@ struct ChannelSettings {
     long_edits_at: usize,
     common_min_len: f64,
     freq_weight: f64,
-    context_weight: f64,
     context_floor: f64,
 }
 
@@ -329,6 +471,7 @@ struct Channel {
     drops: f64,
     lexicon: HashMap<String, Vec<String>>,
     buckets: Vec<Vec<(String, u32)>>,
+    names: Vec<(String, String)>, // `names` with their keys
     s: ChannelSettings,
 }
 
@@ -476,6 +619,7 @@ pub struct Spell {
     listed: HashMap<String, String>,
     mined: HashMap<String, String>,
     bf: Bf,
+    pub reread_known: bool, // the second reading (`look_alikes`) takes dictionary words in mid-sentence too: on for Light, which has no masked-LM check for them
 }
 
 /// A text's word counts and the words it ever capitalizes (lowercase keys): spell.js documentOf().
@@ -523,7 +667,7 @@ impl Spell {
             words: words.into_iter().collect(),
             counts: table("counts")?,
             pairs: table("pairs")?,
-            misspellings: list("misspellings")?.into_iter().collect(),
+            misspellings: list("misspellings")?.into_iter().filter(|w| !WORDS.listed_off.has(w)).collect(),
             informal: list("informal")?.into_iter().collect(),
             s: Settings {
                 apostrophe_min: num("APOSTROPHE_MIN")?,
@@ -545,7 +689,7 @@ impl Spell {
             data_flags: flags,
             data_sp: Sp::default(),
             sw: Sw::default(),
-            chat: chat.into_iter().collect(),
+            chat: chat.into_iter().chain(WORDS.slang.0.iter().cloned()).collect(),
             channel: Channel::default(),
             sp: {
                 let parts = &data[if tier == Tier::Desktop { "sp" } else { "sp_browser" }];
@@ -570,6 +714,7 @@ impl Spell {
                 Bf { agree_case: on("agree_case"), keep_rerank: on("keep_rerank"), rerank_order: on("rerank_order"),
                      k: bf["k"].as_u64().unwrap_or(8) as usize, w: bf["w"].as_f64().unwrap_or(3.0), clamp: bf["clamp"].as_f64().unwrap_or(6.0) }
             },
+            reread_known: false,
         };
         spell.data_sp = spell.sp;
         if flags.channel {
@@ -585,7 +730,6 @@ impl Spell {
                 long_edits_at: num("LONG_EDITS_AT")? as usize,
                 common_min_len: num("CHANNEL_COMMON_MIN_LEN")?,
                 freq_weight: num("FREQ_WEIGHT")?,
-                context_weight: num("CONTEXT_WEIGHT")?,
                 context_floor: num("CONTEXT_FLOOR")?,
             };
             // spell.py lexicon(): dictionary words seen in web text that the dictionary has in lowercase (a name it has only
@@ -594,6 +738,11 @@ impl Spell {
                 if spell.counts.get(w).copied().unwrap_or(0.0) >= c.s.lexicon_min && w.is_ascii() {
                     c.lexicon.entry(w.replace('\'', "")).or_default().push(w.clone());
                 }
+            }
+            for name in &WORDS.names.0 {
+                let key = name.to_lowercase();
+                spell.counts.insert(name.to_string(), spell.counts.get(&key).copied().unwrap_or(0.0));
+                c.names.push((key.replace('\'', ""), name.to_string()));
             }
             for key in c.lexicon.keys() {
                 if c.buckets.len() <= key.len() {
@@ -635,6 +784,7 @@ impl Spell {
     /// spell.py channel_logp(): log P(typo | word) under the error model; a word's apostrophe the typo lacks is one drop.
     pub fn channel_logp(&self, typo: &str, word: &str) -> f64 {
         let c = &self.channel;
+        let word = &word.to_lowercase(); // a name
         let get = |m: &HashMap<String, f64>, k: &str| m.get(k).copied().unwrap_or(0.0);
         if word.contains('\'') && !typo.contains('\'') {
             let rate = ((c.drops + 0.5) / (get(&c.chars, "'") + 15.0)).ln();
@@ -649,10 +799,74 @@ impl Spell {
         sum
     }
 
+    /// How well `word` explains the letters `typo`, whatever the sentence says.
+    fn typed(&self, typo: &str, word: &str) -> f64 {
+        self.channel_logp(typo, word) + self.channel.s.freq_weight * (self.count(word.split(' ').next().unwrap_or(word)) + 1.0).ln()
+    }
+
+    /// What the letters say beyond the channel's edits: a letter doubled or left single, a vowel swapped, letters in another order and a kept ending
+    /// are the usual slips; a new first letter and a possessive are not.
+    fn letters(w: &str, x: &str) -> f64 {
+        if x.contains(' ') || x.contains('\'') && !x.ends_with("'s") {
+            return 0.0; // "my hed hurts": no "he'd"
+        }
+        let y = x.replace('\'', "").to_lowercase();
+        let single = |s: &str| { let mut v: Vec<char> = s.chars().collect(); v.dedup(); v };
+        let consonants = |v: &[char]| v.iter().copied().filter(|c| !"aeiouy".contains(*c)).collect::<Vec<_>>();
+        let sorted = |s: &str| { let mut v: Vec<char> = s.chars().collect(); v.sort_unstable(); v };
+        let end = |s: &str| s.chars().rev().take(2).collect::<Vec<_>>();
+        let (a, b, swap) = (single(w), single(&y), slipped(w, &y));
+        [(a == b, DOUBLED), (swap || consonants(&a) == consonants(&b), SAME_CONSONANTS), (sorted(w) == sorted(&y), SAME_LETTERS), (swap || end(w) == end(&y), SAME_END),
+         (w.chars().next() != y.chars().next(), NEW_FIRST), (x.ends_with("'s"), POSSESSIVE)].iter().filter(|f| f.0).map(|f| f.1).sum()
+    }
+
     /// spell.py rare_use(): slips of the dictionary words in reach more than explain how often w is seen.
     fn rare_use(&self, w: &str, found: &HashSet<String>) -> bool {
         let best = found.iter().filter(|c| !c.contains(' ')).map(|c| (100.0 * self.count(c).max(1.0)).ln() + self.channel_logp(w, c)).fold(f64::NEG_INFINITY, f64::max);
-        best.is_finite() && !in_list(&self.uses.used, w) && !in_list(&self.uses.starts, w) && 4f64.ln() - best < self.start_use
+        best.is_finite() && !in_list(&self.uses.used, w) && !in_list(&self.uses.starts, w) && (4f64.ln() - best < self.start_use || self.no_name(w, found))
+    }
+
+    /// `w` is a known word with an ending or a beginning, or two of them ("payings", "untasty", "modlist"), and `x` has nothing of it.
+    fn made_of(&self, w: &str, x: &str) -> bool {
+        let known = |s: &str, n: usize| s.len() >= n && self.count(s) >= MADE_COUNT && self.known(s);
+        ["s", "es", "ed", "al", "er"].iter().any(|e| w.strip_suffix(e).is_some_and(|b| known(b, 5) && !x.starts_with(&b[..b.len() - 1])))
+            || ["un", "non", "re", "over", "under"].iter().any(|p| w.strip_prefix(p).is_some_and(|b| known(b, 4) && !x.ends_with(&b[1..])))
+            || (3..w.len().saturating_sub(3)).any(|i| known(&w[..i], 3) && known(&w[i..], 4))
+    }
+
+    /// Somebody who does it, made of a word ("commenters", "promenaders"), and no slip of "-or" or of a doubled letter ("visiter", "controler").
+    fn doer(&self, w: &str) -> bool {
+        let Some(base) = w.strip_suffix("ers").or_else(|| w.strip_suffix("er")).filter(|b| b.len() >= 5 && b.bytes().all(|c| c.is_ascii_lowercase()) && !b.ends_with('y')) else { return false };
+        [base.to_string(), format!("{base}e")].iter().any(|b| self.count(b) >= MADE_COUNT && self.known(b))
+            && !self.known(&format!("{base}or")) && !self.known(&format!("{base}{}er", &base[base.len() - 1..]))
+    }
+
+    /// A long word no writer uses, letters away from one word and far from every other: a slip even with a capital ("Luckilly I could").
+    fn no_name(&self, w: &str, found: &HashSet<String>) -> bool {
+        let typed = |x: &String| self.typed(w, x);
+        let Some(top) = found.iter().filter(|x| !x.contains([' ', '\''])).max_by(|a, b| typed(a).total_cmp(&typed(b)).then_with(|| b.cmp(a))) else { return false };
+        self.count(w) <= 0.0 && w.len() as f64 >= NAME_LEN && self.count(top) >= NAME_COUNT && !risky(w, top) && typed(top) >= NAME_TYPED
+            && found.iter().all(|x| x == top || one_stem(x, top) || typed(top) - typed(x) >= NAME_LEAD)
+    }
+
+    /// The everyday name a capitalized word nobody else writes is a slip of ("Wednsday", "Phillipines").
+    fn near_name(&self, word: &str, left: &str) -> Option<&String> {
+        let w = word.to_lowercase();
+        let place = WORDS.names_follow.has(&left.to_lowercase()); // "in Itlay": no person
+        if w.len() < if place { NAME_MIN - 1 } else { NAME_MIN } || !w.is_ascii() || self.known(&w) || self.count(&w) > CLEAR_COUNT {
+            return None;
+        }
+        // "Californias" and "Bostoned" are made of the name, "Lindon" and "Caminada" are other people's
+        let slip = |key: &str| key.as_bytes()[0] == w.as_bytes()[0] && !w.starts_with(key) && match osa_within(w.as_bytes(), key.as_bytes(), 2) {
+            1 if w.len() > key.len() => Self::letters(&w, key) >= SAME_CONSONANTS,
+            // ... and so is a name with another last letter ("Virginio")
+            1 => place || w.len() >= NAME_FAR && w[..w.len() - 1] != key[..key.len().min(w.len()) - 1] || w.len() != key.len() || slipped(&w, key),
+            2 => w.len() > NAME_FAR && Self::letters(&w, key) >= SAME_CONSONANTS,
+            _ => false,
+        };
+        let mut near: Vec<&String> = self.channel.names.iter().filter(|n| !n.1.contains('\'') && slip(&n.0)).map(|n| &n.1).collect();
+        near.sort_by(|a, b| self.typed(&w, b).total_cmp(&self.typed(&w, a)));
+        near.first().copied()
     }
 
     /// spell.py channel_pick() (flag 13): every lexicon word within 2 edits (3 from LONG_EDITS_AT letters) or a common two-word
@@ -673,17 +887,31 @@ impl Spell {
             }
         }
         found.remove(w);
+        for (key, name) in c.names.iter().filter(|_| !opens) {
+            if osa_within(wb, key.as_bytes(), cut) <= cut {
+                found.remove(&name.to_lowercase());
+                found.insert(name.clone());
+            }
+        }
         if self.s.first_letter_rule && wb.get(1) != Some(&wb[0]) {
             found.remove(&w.chars().skip(1).collect::<String>());
         }
         if self.flags.affix {
             found.retain(|c| self.keeps_affix(w, c)); // Affixes, risky fixes and other languages
         }
+        // "watchs" is "watches", not "watch's"
+        if w.ends_with('s') {
+            let plural = |c: &str| c.strip_suffix("'s").is_some_and(|b| [format!("{b}s"), format!("{b}es"), format!("{}ies", b.strip_suffix('y').unwrap_or("-"))].iter().any(|p| found.contains(p) && self.count(p) > self.count(c)));
+            let gone: Vec<String> = found.iter().filter(|c| plural(c)).cloned().collect();
+            found.retain(|c| !gone.contains(c));
+        }
         if let Some(sp) = self.split(w) {
             if sp.contains(' ') && self.pair_count(&sp) >= self.s.split_pair_min {
                 found.insert(sp);
             }
         }
+        // "doubtedly" isn't "undoubtedly", and a far word is no fix for one made of a word ("payings", "untasty", "modlist") or for a short one
+        found.retain(|x| !["un", "in", "dis", "non", "mis"].iter().any(|p| x.strip_prefix(p) == Some(w)) && !(self.typed(w, x) < FAR && (wb.len() <= CLEAR_LEN || !x.contains(' ') && self.made_of(w, x))));
         if found.is_empty() || opens && !self.rare_use(w, &found) {
             return Ok(None);
         }
@@ -696,13 +924,29 @@ impl Spell {
         let model = context.map(|(ctx, start)| ctx.scores(start, &options, c.s.context_floor));
         let first_count = |x: &str| self.count(x.split(' ').next().unwrap_or(x));
         let mut ranked: Vec<(f64, &String)> = found.iter().enumerate().map(|(k, x)| {
-            (self.channel_logp(w, x) + c.s.freq_weight * (first_count(x) + 1.0).ln() + c.s.context_weight * model.as_ref().map_or(0.0, |m| m[k]), x)
+            (self.channel_logp(w, x) + Self::letters(w, x) + RANK_COUNT * (x.split(' ').map(|p| self.count(p)).fold(f64::INFINITY, f64::min) + 1.0).ln() + RANK_CONTEXT * model.as_ref().map_or(0.0, |m| m[k]), x)
         }).collect();
         ranked.sort_by(rank_order);
+        let typed: HashMap<&String, f64> = found.iter().map(|x| (x, self.typed(w, x))).collect();
+        // A word is common enough to be meant if it is seen RATIO_MIN times as often as the slip ("barkd" is "barked", however rare that is), or if
+        // the slip is no word anybody writes and nothing else is near its letters ("hurreidly": "hurriedly")
+        let common = |x: &String| first_count(x) >= self.s.ratio_min * self.count(w).max(1.0) || w.strip_suffix('d').is_some_and(|stem| x.strip_suffix("ed") == Some(stem));
+        let clear = |x: &String| self.count(w) <= CLEAR_COUNT && w.len() >= CLEAR_LEN && !x.contains(' ') && !x.ends_with(w) && typed[x] >= CLEAR_TYPED && !risky(w, x)
+            && found.iter().all(|y| y == x || one_stem(x, y) || typed[x] - typed[y] >= RARE_LEAD);
+        let nearest = |rare: bool| ranked.iter().map(|r| r.1).filter(|x| common(x) != rare).max_by(|a, b| typed[a].total_cmp(&typed[b]).then_with(|| b.cmp(a)));
+        if let Some(rare) = nearest(true) {
+            if clear(rare) {
+                let at = ranked.iter().position(|r| r.1 == rare).unwrap_or(0);
+                let it = ranked.remove(at);
+                ranked.insert(0, it);
+            } else if w.len() >= CLEAR_LEN && self.count(w) <= CLEAR_COUNT && nearest(false).is_some_and(|x| typed[x] >= RIVAL_TYPED && typed[rare] - typed[x] < RARE_LEAD) {
+                ranked.retain(|r| common(r.1)); // "ghotic" is "gothic", whatever "photic" is
+            }
+        }
         // spell.py channel_pick's decide(): the first of `list` if it is commoner than the word by RATIO_MIN
         let decide = |list: &[(f64, &String)]| -> Option<Candidates> {
             let top = list[0].1;
-            if first_count(top) < self.s.ratio_min * self.count(w).max(1.0) {
+            if !common(top) && !clear(top) {
                 return None;
             }
             // "risky": a new first letter or 3+ changes must beat a runner-up by RISKY_GAP; otherwise the writer gets a list
@@ -712,10 +956,30 @@ impl Spell {
             }
             Some(Candidates { words: vec![cased(top)], sure: true })
         };
-        let before = decide(&ranked);
+        let mut before = decide(&ranked);
         let Some(place) = place.filter(|_| self.bf.keep_rerank) else { return Ok(before) };
+        // "tripple": "cripple" is too bold a fix to be sure of, but it doesn't stand in the way of "triple"
+        let mut must_read = false;
+        if before.as_ref().is_some_and(|b| !b.sure) && w.len() >= CLEAR_LEN && place.last && !self.listed.contains_key(w) {
+            let plain: Vec<(f64, &String)> = ranked.iter().copied().filter(|r| !risky(w, r.1) && common(r.1) && !r.1.ends_with(w)).collect();
+            if plain.iter().any(|r| typed[r.1] >= CLEAR_TYPED && ranked.iter().all(|x| typed[x.1] - typed[r.1] < LETTERS_GAP)) {
+                (ranked, must_read) = (plain, true);
+                before = decide(&ranked);
+            }
+        }
         if self.bf.rerank_order && !before.as_ref().is_some_and(|b| b.sure) {
             return Ok(before); // the reading picks WHICH word, never WHETHER
+        }
+        // two letters typed the other way round, and nothing else near: no reading beats that ("a wrong trun": turn)
+        if let Some(&slip) = ranked.iter().find(|r| slipped(w, r.1)) {
+            if ranked.iter().all(|r| r.1 == slip.1 || same_word(r.1, slip.1) || self.typed(w, slip.1) - self.typed(w, r.1) >= SLIP_LEAD) {
+                return Ok(decide(&std::iter::once(slip).chain(ranked.iter().copied().filter(|r| r.1 != slip.1)).collect::<Vec<_>>()));
+            }
+        }
+        // the reading picks among words that explain the letters about as well: "brokn" is no "brown", however well that reads
+        let best = ranked.iter().map(|r| (self.typed(w, r.1), r.1)).max_by(|a, b| a.0.total_cmp(&b.0).then_with(|| b.1.cmp(a.1)));
+        if let Some((best, top)) = best {
+            ranked.retain(|r| best - self.typed(w, r.1) < LETTERS_GAP || one_stem(r.1, top));
         }
         // "keep_rerank": the k best are put in the sentence and the main tagger reads each in place; its keep probability (as a
         // logit clamped to +-clamp) is added at weight w ("motives denigy the": density 0.54, deny 0.999).
@@ -727,8 +991,23 @@ impl Spell {
         if keeps.len() != k {
             return Err(format!("the tagger gave {} keep probabilities for {k} sentences", keeps.len()));
         }
-        let again = rerank_top(&ranked, &keeps, k, self.bf.w, self.bf.clamp);
-        Ok(decide(&if self.sp.inflect { keep_ending(w, again, self.bf.k) } else { again }))
+        let again = rerank_top(&ranked, &keeps, k, RANK_KEEP, self.bf.clamp);
+        let again = if self.sp.inflect { keep_ending(w, again, self.bf.k) } else { again };
+        if must_read && !ranked[..k].iter().zip(&keeps).any(|(r, &p)| r.1 == again[0].1 && p >= PLAIN_KEEP) {
+            return Ok(None);
+        }
+        // a sure word is no less sure for its rivals being gone ("cetchup")
+        let after = decide(&again).filter(|a| {
+            // how often such a pick is what the writer meant, fitted on real slips: under SURE the word is left alone
+            let at = ranked[..k].iter().position(|r| r.1 == again[0].1);
+            let logit = |p: f64| { let p = p.clamp(1e-6, 1.0 - 1e-6); (p / (1.0 - p)).ln().clamp(-self.bf.clamp, self.bf.clamp) };
+            let x = again[0].1;
+            let context = model.as_ref().and_then(|m| found.iter().position(|f| f == x).map(|i| m[i])).unwrap_or(0.0);
+            let score = 0.99 + 0.16 * self.typed(w, x) - 0.46 * (self.count(w) + 1.0).ln() + 0.44 * at.map_or(0.0, |i| logit(keeps[i])) + 0.27 * context
+                - if x.as_bytes()[0].to_ascii_lowercase() != wb[0] { 0.57 } else { 0.0 };
+            !a.sure || self.listed.contains_key(w) || score >= SURE || x.contains(' ') || w.len() >= CLEAR_LEN && Self::letters(w, x) >= SAME_CONSONANTS
+        });
+        Ok(match (after, before) { (Some(a), Some(b)) if b.sure && (!a.sure || a.words[0] == b.words[0]) => Some(b), (a, _) => a })
     }
 
     /// The lexicon words (spell.lexicon(): dictionary words seen in web text, ASCII, lowercase) whose key without apostrophes is within
@@ -783,9 +1062,24 @@ impl Spell {
             let k = w.char_indices().nth(i).map_or(w.len(), |(b, _)| b);
             self.known(&format!("{}'{}", &w[..k], &w[k..]))
         });
-        let odd = |w: &str| !w.is_ascii() || (is_lower(w) && !self.known(w) && !self.chat.contains(w) && !contraction(w));
-        let n = words.iter().filter(|w| odd(w)).count() as f64;
-        n >= minimum && n >= share * words.len() as f64
+        // a well-known typo is English: two of them ("i dont konw waht to do") don't make a message foreign
+        let typo = |w: &str| self.misspellings.contains(w) || self.listed.contains_key(w) || in_list(&self.uses.slips, w);
+        let odd = |w: &str| !w.is_ascii() || (is_lower(w) && !self.known(w) && !self.chat.contains(w) && !contraction(w) && !typo(w));
+        let foreign = |n: usize| n as f64 >= minimum && n as f64 >= share * words.len() as f64;
+        let others = words.iter().filter(|w| WORDS.other_languages.has(w)).count();
+        if others >= 2 && others as f64 >= share * words.len() as f64 {
+            return true;
+        }
+        let mut unknown: Vec<&str> = words.iter().copied().filter(|w| odd(w)).collect();
+        let english = words.iter().filter(|w| WORDS.english.has(w)).count();
+        if foreign(unknown.len()) && others == 0 && english > unknown.len() {
+            return false; // "can we rescedule to thrusday?"
+        }
+        if foreign(unknown.len()) && english > 0 {
+            // mostly English: a word one letter from a common one is a typo too ("we shoud order pizza tonigt")
+            unknown.retain(|w| w.len() < 4 || !w.is_ascii() || !self.lexicon_near(w, 1).iter().any(|x| self.count(x) >= REREAD_COMMON));
+        }
+        foreign(unknown.len())
     }
 
     /// The spelling-restraint parts that are on (this tier's set), the rerank's fixes and the foreign_text minimum.
@@ -828,6 +1122,22 @@ impl Spell {
         self.sp.irregular && self.sw.overreg && crate::rules_new::in_irregular_table(&word.to_lowercase()) && !self.known(word)
     }
 
+    /// The next word of `text` is one of `names` or a slip of one ("to thrusday").
+    pub fn name_next(&self, text: &str) -> bool {
+        let w = words_of(text).first().map_or(String::new(), |f| f.0.to_lowercase());
+        w.len() >= NAME_MIN && w.is_ascii() && self.channel.names.iter().any(|n| n.0 == w || n.0.as_bytes()[0] == w.as_bytes()[0] && !self.known(&w) && osa_within(w.as_bytes(), n.0.as_bytes(), 2) <= 2 && Self::letters(&w, &n.0) >= SAME_CONSONANTS)
+    }
+
+    /// `word` is one of `names`.
+    pub fn is_name(&self, word: &str) -> bool {
+        self.channel.names.iter().any(|n| n.1 == word)
+    }
+
+    /// The one word people mean by a listed misspelling ("ommited": "omitted", not "committed"), without the entries that mean something else.
+    pub(crate) fn listed_fix(&self, w: &str) -> Option<&String> {
+        self.listed.get(w).filter(|_| !WORDS.listed_off.has(w))
+    }
+
     /// spell.py mined() (SP "mined"): the correction editors agree on for this typo.
     fn mined(&self, word: &str) -> Option<&String> {
         if self.sp.mined { self.mined.get(&word.to_lowercase()) } else { None }
@@ -837,12 +1147,20 @@ impl Spell {
     /// ("frequecies": "frequencies", not "frequently"). SP "closer": the endings don't matter ("belife": "belief", not "believed").
     pub fn own_ending(&self, word: &str, model: &str, fix: &str) -> bool {
         let (w, m, f) = (word.to_lowercase(), model.to_lowercase(), fix.to_lowercase());
-        if m != f && self.mined(&w) == Some(&f) {
+        if m.trim_end_matches(['.', ',', '!', '?']).ends_with("ing") && !f.ends_with("ing") && !w.chars().rev().take(3).collect::<String>().contains("ni") && one_stem(&m, &f) {
+            return false; // "without apprecciate": the sentence wants "appreciating"
+        }
+        if m != f && (self.mined(&w) == Some(&f) || self.listed_fix(&w) == Some(&f) && !same_word(&m, &f) && !one_stem(&m, &f)) {
             return true;
         }
+        let m = m.trim_end_matches(['.', ',', '!', '?']);
+        let word = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_lowercase() || b == b'\'');
+        if word(&w) && word(m) && word(&f) && m != f && !self.known(&w) && !same_word(m, &f) && !one_stem(m, &f) && self.typed(&w, &f) - self.typed(&w, m) >= OWN_LEAD {
+            return true; // the letters say "down" for "donw", whatever the model's "on" makes of the sentence
+        }
         let end = |s: &str| s[s.len().saturating_sub(2)..].to_string();
-        [&w, &m, &f].iter().all(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_lowercase()))
-            && (self.sp.closer || self.sp.ending && end(&f) == end(&w) && end(&m) != end(&w))
+        [&w, m, &f].iter().all(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_lowercase()))
+            && (self.sp.closer || self.sp.ending && end(&f) == end(&w) && end(m) != end(&w))
             && osa_within(w.as_bytes(), f.as_bytes(), 1) == 1
             && osa_within(w.as_bytes(), m.as_bytes(), 1) > 1
     }
@@ -883,7 +1201,7 @@ impl Spell {
         self.counts.get(w).copied().unwrap_or(0.0)
     }
 
-    fn pair_count(&self, p: &str) -> f64 {
+    pub fn pair_count(&self, p: &str) -> f64 {
         self.pairs.get(p).copied().unwrap_or(0.0)
     }
 
@@ -918,7 +1236,8 @@ impl Spell {
         let mut best: Option<(String, String)> = None;
         for i in 1..w.len() {
             let (a, b): (String, String) = (w[..i].iter().collect(), w[i..].iter().collect());
-            if !(self.known(&a) && self.known(&b) && (i > 1 || "aAI".contains(w[0])) && (w.len() - i > 1 || "aAI".contains(b.as_str()))) {
+            let half = |s: &str| self.known(s) && (s.len() > 2 || short_word(s));
+            if !(half(&a) && half(&b)) {
                 continue;
             }
             // Python: max by (the rarer half's count, the pair itself): ties go to the later pair in string order.
@@ -952,12 +1271,24 @@ impl Spell {
         if self.irregular(word) {
             return Ok(None);
         }
+        if let Some(name) = self.near_name(word, left).filter(|_| capital) {
+            return Ok(Some(Candidates { words: vec![name.clone()], sure: true }));
+        }
         if !is(&ALPHA, word) || self.known(word) || word.chars().count() < 3 || !(is_lower(word) || title || opens) || self.informal.contains(word) {
             return Ok(None);
         }
         let tail: Vec<char> = word.chars().rev().take(3).collect();
         if self.flags.skip && self.sw.chat_words && (self.chat.contains(&word.to_lowercase()) || (tail.len() == 3 && tail[0] == tail[1] && tail[1] == tail[2])) {
             return Ok(None); // "yasss", "sooo": drawn out on purpose
+        }
+        // "partys", "bodys", "marryed": a y after a consonant
+        for (end, right) in [("ys", "ies"), ("yed", "ied")] {
+            if let Some(stem) = word.strip_suffix(end).filter(|s| s.len() > 1 && !s.ends_with(['a', 'e', 'i', 'o', 'u'])) {
+                let fix = format!("{stem}{right}");
+                if self.lower.contains(&fix.to_lowercase()) && self.lower.contains(&format!("{stem}y").to_lowercase()) {
+                    return Ok(Some(Candidates { words: vec![fix], sure: true }));
+                }
+            }
         }
         if let Some(c) = self.mined(word) {
             return Ok(Some(Candidates { words: vec![same_case(word, c)], sure: true }));
@@ -978,14 +1309,18 @@ impl Spell {
         if s.common_rule && wc.len() as f64 >= min_len && self.count(&w) >= s.common_unknown && !self.misspellings.contains(&w) && !(self.sp.real && in_list(&self.uses.slips, &w)) {
             return Ok(None);
         }
+        if self.sp.listed && !opens {
+            if let Some(c) = self.listed_fix(&w) {
+                return Ok(Some(Candidates { words: vec![same_case(word, c)], sure: true }));
+            }
+        }
+        if WORDS.other_languages.has(&w) || self.doer(&w) {
+            return Ok(None); // "muy" is no "may"
+        }
         if self.flags.channel {
             let picked = self.channel_pick(word, &w, if self.flags.context { context } else { None }, if self.flags.context && context.is_some() { place } else { None }, opens)?;
-            if self.sp.listed && !opens && !picked.as_ref().is_some_and(|c| c.sure) {
-                if let Some(c) = self.listed.get(&w) {
-                    return Ok(Some(Candidates { words: vec![same_case(word, c)], sure: true }));
-                }
-            }
-            return Ok(picked.filter(|c| !self.sp.used || self.misspellings.contains(&w) || self.sp_same(word, &c.words[0]) || !in_list(&self.uses.used, &w)));
+            let name = |c: &str| !capital && self.is_name(c); // "wednsday" is in the writers' list too
+            return Ok(picked.filter(|c| !self.sp.used || name(&c.words[0]) || self.misspellings.contains(&w) || self.sp_same(word, &c.words[0]) || !in_list(&self.uses.used, &w)));
         }
         let key = sound_key(&w);
         // A Map in insertion order: setting a key again changes its value, not its place.
@@ -1076,22 +1411,22 @@ impl Spell {
     /// when the fix is sure and the word is never capitalized in the document (learners repeat their typos; names are capitalized).
     /// `context`: flag 4's label probabilities for the sentence.
     pub fn edits(&self, sentence: &str, taken: &[Edit], doc: Option<&Doc>, guard: bool, context: Option<&Context>) -> Vec<Edit> {
-        self.edits_keep(sentence, taken, doc, guard, context, None).unwrap_or_default() // no rerank, so no tagger to fail
+        self.edits_keep(sentence, taken, doc, guard, context, None, true).unwrap_or_default() // no rerank, so no tagger to fail
     }
 
     /// `edits_keep` with the tagger reads of all the sentence's unknown words made in one batch (`batch`: see `batched`).
     pub fn edits_batch(&self, sentence: &str, taken: &[Edit], doc: Option<&Doc>, guard: bool, context: Option<&Context>,
-                       batch: Option<KeepBatch>) -> Result<Vec<Edit>, String> {
+                       batch: Option<KeepBatch>, last: bool) -> Result<Vec<Edit>, String> {
         match batch {
-            Some(batch) => batched(batch, |keep| self.edits_keep(sentence, taken, doc, guard, context, Some(keep))),
-            None => self.edits_keep(sentence, taken, doc, guard, context, None),
+            Some(batch) => batched(batch, |keep| self.edits_keep(sentence, taken, doc, guard, context, Some(keep), last)),
+            None => self.edits_keep(sentence, taken, doc, guard, context, None, last),
         }
     }
 
     /// `edits` with keep_rerank: `keep` answers the main tagger's $KEEP probability at a word in each of the candidate sentences
-    /// (needs `context`; without `keep` no rerank happens). A sure fix of a term or abbreviation the writer uses is left.
+    /// (needs `context`; without `keep` no rerank happens). `last`: the models' edits are in `taken`, so the second reading may add its own. A sure fix of a term or abbreviation the writer uses is left.
     pub fn edits_keep(&self, sentence: &str, taken: &[Edit], doc: Option<&Doc>, guard: bool, context: Option<&Context>,
-                      mut keep: Option<Keep>) -> Result<Vec<Edit>, String> {
+                      mut keep: Option<Keep>, last: bool) -> Result<Vec<Edit>, String> {
         let chars: Vec<char> = sentence.chars().collect();
         // Inline code (`...`) is the writer's
         let mut code = Vec::new();
@@ -1104,7 +1439,11 @@ impl Spell {
             }
         }
         const QUOTES: [char; 6] = ['"', '\'', '\u{201C}', '\u{201D}', '\u{2018}', '\u{2019}'];
-        let found = words_of(sentence);
+        // "my freind's": the word is "freind"
+        let found: Vec<(&str, usize, usize)> = words_of(sentence).into_iter().map(|(word, start, end)| match word.strip_suffix("'s") {
+            Some(stem) if stem.is_ascii() && !self.known(word) => (stem, start, end - 2),
+            _ => (word, start, end),
+        }).collect();
         let own;
         let doc = match doc {
             Some(d) => d,
@@ -1114,6 +1453,7 @@ impl Spell {
             }
         };
         let mut out = Vec::new();
+        let mut prose = Vec::new(); // the words no rule above leaves to the writer
         for (k, &(word, start, end)) in found.iter().enumerate() {
             if code.iter().any(|&(a, b)| a <= start && start < b) {
                 continue;
@@ -1132,8 +1472,10 @@ impl Spell {
             if taken.iter().any(|e| start < e.end && e.start < end) || !word.is_ascii() {
                 continue;
             }
-            if self.sw.dropped_g && matches!(a0, Some('\'' | '\u{2019}')) {
-                continue; // dialect: "livin'" is the writer's spelling
+            let owns = a1 == Some('s') && !chars.get(end + 2).is_some_and(|&c| is_char(&ALNUM, c)); // "my freind's"
+            if self.sw.dropped_g && (matches!(a0, Some('\'' | '\u{2019}')) && !owns && !(word.len() > 4 && word.ends_with('s')) || word.len() > 4 && word.ends_with("in") && !self.known(word) && self.known(&format!("{word}g"))
+                && self.listed_fix(&word.to_lowercase()).is_none_or(|c| *c == format!("{word}g"))) {
+                continue; // dialect: "livin'", "talkin" is the writer's spelling
             }
             if self.sw.names && word.starts_with(|c: char| c.is_ascii_uppercase()) && after_title(&chars[..start]) {
                 continue;
@@ -1144,18 +1486,74 @@ impl Spell {
             if self.sw.repeated_terms && doc.counts.get(&w).copied().unwrap_or(0) > 1 && !(guard && !name) {
                 continue;
             }
+            prose.push(found[k]);
             let left = if k > 0 { found[k - 1].0 } else { "" };
             let right = found.get(k + 1).map_or("", |f| f.0);
-            let place = keep.as_mut().map(|keep| Place { chars: &chars, start, end, keep: &mut **keep });
+            let place = keep.as_mut().map(|keep| Place { chars: &chars, start, end, last, keep: &mut **keep });
             if let Some(c) = self.candidates_in(word, left, right, context.map(|c| (c, start)), place, opens_sentence(&chars[..start]))?.filter(|c| c.sure) {
                 // A term or abbreviation the writer uses is left, unless the fix keeps its letters ("thats" -> "that's")
                 if self.sp.any() && !self.sp_same(word, &c.words[0]) && self.sp_leave(word) {
                     continue;
                 }
-                out.push(Edit { start, end, replacement: c.words[0].clone() });
+                let named = self.channel.names.iter().find(|n| n.0 == c.words[0]).map(|n| &n.1); // "febuary": "February"
+                out.push(Edit { start, end, replacement: named.unwrap_or(&c.words[0]).clone() });
             }
         }
+        if let Some(keep) = keep.filter(|_| last) {
+            for (word, start, end) in prose {
+                let opens = opens_sentence(&chars[..start]);
+                let right = found.iter().find(|f| f.1 >= end).map_or("", |f| f.0); // the word after it
+                let options = self.look_alikes(word, &right.to_lowercase(), opens);
+                if options.is_empty() {
+                    continue;
+                }
+                let (read, at) = with_edits(&chars, taken, start); // the sentence with its other fixes made: "hapened to your cra" says little about "cra"
+                let sentences: Vec<String> = std::iter::once(word).chain(options.iter().map(String::as_str))
+                    .map(|x| format!("{}{x}{}", String::from_iter(&read[..at]), String::from_iter(&read[at + end - start..]))).collect();
+                let p = keep(&sentences, at)?;
+                // asked whether or not the word has its fix by now: `batched` wants the same asks whatever the answers
+                let done = out.iter().any(|e: &Edit| start < e.end && e.start < end);
+                if let Some(best) = self.reread_pick(word, &options, &p).filter(|_| !done) {
+                    out.push(Edit { start, end, replacement: best.clone() });
+                }
+            }
+            out.sort_by_key(|e| e.start);
+        }
         Ok(out)
+    }
+
+    /// The far commoner words one letter away from `word` that the tagger should compare it with in place ("how are you dong": "doing"),
+    /// at most REREAD_K. Only words the layer above leaves alone: dictionary words, short ones and the ones it takes for the writer's.
+    fn look_alikes(&self, word: &str, right: &str, opens: bool) -> Vec<String> {
+        let w = word.to_lowercase();
+        let capital = word != w;
+        let left = capital || self.known(word) || w.len() < 4 || self.sp_leave(word) || self.count(&w) >= self.s.common_unknown;
+        if !(2..=9).contains(&w.len()) || !w.bytes().all(|c| c.is_ascii_lowercase()) || capital && !(opens && is_lower(&word[1..])) || !left || !capital && !self.reread_known && self.known(word)
+            || w.ends_with("in") && self.known(&format!("{w}g")) // "doin", "goin": the writer's
+            || self.informal.contains(&w) || self.chat.contains(&w) || self.term(&w) {
+            return Vec::new();
+        }
+        let (own, known) = (self.count(&w).max(1.0), self.known(&w));
+        if w == "its" || !known && (1..w.len()).any(|i| self.lower.contains(&format!("{}'{}", &w[..i], &w[i..]))) {
+            return Vec::new(); // "im", "dont", "its": the apostrophe rules' words
+        }
+        // "add me", "tow truck": a word seen with the next one more than the other word is, for how common each is, is the one meant
+        let beside = self.pair_count(&format!("{w} {right}"));
+        let goes = |x: &str| known && beside >= PAIR_MIN && beside / own >= self.pair_count(&format!("{x} {right}")) / self.count(x);
+        let mut near: Vec<&str> = self.lexicon_near(&w, 1).into_iter()
+            .filter(|x| *x != w && x.len() > 1 && x.bytes().all(|c| c.is_ascii_lowercase()) && self.count(x) >= REREAD_COMMON.max(REREAD_RATIO * own) && !(known && (same_word(&w, x) || one_verb(&w, x) || x.as_bytes()[0] != w.as_bytes()[0] && !swapped(&w, x))) && !goes(x)).collect();
+        near.sort_by(|a, b| self.count(b).total_cmp(&self.count(a)).then_with(|| a.cmp(b)));
+        near.truncate(REREAD_K);
+        near.into_iter().map(|x| same_case(word, x)).collect()
+    }
+
+    /// The look-alike that fits where `word` doesn't: `p` holds the tagger's keep probability of the word itself, then of each option.
+    fn reread_pick<'a>(&self, word: &str, options: &'a [String], p: &[f64]) -> Option<&'a String> {
+        let logit = |p: f64| { let p = p.clamp(1e-6, 1.0 - 1e-6); (p / (1.0 - p)).ln() };
+        let own = logit(*p.first()?);
+        let rank = |i: usize| { let x = options[i].to_lowercase(); logit(p[i + 1]) + 0.5 * self.count(&x).ln() + self.channel_logp(&word.to_lowercase(), &x) };
+        let best = (0..options.len().min(p.len() - 1)).max_by(|&a, &b| rank(a).total_cmp(&rank(b)).then(b.cmp(&a)))?;
+        (own < REREAD_LOW && logit(p[best + 1]) >= REREAD_NEW && logit(p[best + 1]) - own >= REREAD_GAP).then(|| &options[best])
     }
 }
 
@@ -1176,7 +1574,7 @@ mod tests {
         (s.sp.terms, s.sp.ending, s.uses.terms) = (true, true, " ldap logit ".into());
         assert!(s.term("ldap") && s.term("LDAP") && s.sp_leave("logit") && !s.term("dap"));
         for (w, model, fix, want) in [("frequecies", "frequently", "frequencies", true), ("celcius", "calcium", "celsius", true), ("recieve", "received", "receive", true),
-            ("choosed", "chose", "choose", false), ("thier", "there", "their", false), ("crached", "cached", "crashed", false), ("dont", "doesn't", "don't", false), ("parrent", "parents", "parent", true)] {
+            ("choosed", "chose", "choose", true), ("thier", "there", "their", true), ("crached", "cached", "crashed", false), ("dont", "doesn't", "don't", true), ("parrent", "parents", "parent", true), ("apprecciate", "appreciating", "appreciate", false)] {
             assert_eq!(s.own_ending(w, model, fix), want, "{w}");
         }
     }
@@ -1189,7 +1587,7 @@ mod tests {
         assert!(!s.irregular("teached") && !s.own_ending("belife", "believed", "belief"));
         (s.sp.closer, s.sp.inflect, s.sp.irregular) = (true, true, true);
         for (w, model, fix, want) in [("belife", "believed", "belief", true), ("workd", "workers", "world", true), ("thier", "there", "their", true),
-            ("swould", "would", "should", false), ("dont", "doesn't", "don't", false)] {
+            ("swould", "would", "should", false), ("dont", "doesn't", "don't", true)] {
             assert_eq!(s.own_ending(w, model, fix), want, "{w} closer");
         }
         for (w, first, second, gap, want) in [("senarios", "scenario", "scenarios", 8.0, "scenarios"), ("miror", "mirrors", "mirror", 8.0, "mirror"), ("drawed", "drew", "drowned", 8.0, "drew"),

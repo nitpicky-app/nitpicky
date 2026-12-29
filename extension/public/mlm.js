@@ -323,7 +323,7 @@ globalThis.NitpickyMlm = (() => {
       const w = t.slice(s, e);
       if (!LOWER.test(w)) return null;
       const cls = spell.known(w) ? "real" : "unknown";
-      if (cpLen(w) < Math.max(2, k.min_len) || t.skipped(lists.skip, s, e, R) || spell.term?.(w) || spell.irregular?.(w, R)) return null;
+      if (cpLen(w) < Math.max(2, k.min_len) || t.skipped(lists.skip, s, e, R) || (globalThis.NitpickyRules.on(R, "chat-words") && spell.isChat?.(w.toLowerCase())) || spell.term?.(w) || spell.irregular?.(w, R)) return null;
       if (k.acronym > 0 && cpLen(w) <= k.acronym && !/[aeiouy]/.test(w)) return null;
       const cands = cached(candsMemo, w.toLowerCase(), () => candidates(spell, lists, w.toLowerCase()));
       return cands.some(([c, d]) => spell.count(c) >= k.cand_min && d <= k.max_d && !dialectSwap(lists, w, c)) ? [cls, cands] : null;
@@ -380,6 +380,11 @@ globalThis.NitpickyMlm = (() => {
     // reads, `abandoned`, and `work` as far as it was computed (the pieces' share is known before anything runs, the word reads' once their
     // rows are planned; the same formula as a finished unit's).
     async function readUnit(spell, text, words, k, left, rc) {
+      // The first word of a text has no space before it, and in lowercase its pieces are those of a word's middle ("hope": "h", "ope"): read it after a space
+      if (/^\p{Ll}/u.test(text)) {
+        const unit = await readUnit(spell, ` ${text}`, words.map(([s, e]) => [s + 1, e + 1]), k, left, { ...rc, keep: (t, at) => rc.keep(t.slice(1), at - 1) });
+        return { ...unit, reads: unit.reads.map((r) => ({ ...r, s: r.s - 1, e: r.e - 1 })) };
+      }
       const fixed = PIECE_WORK * rc.enc(text).ids.length;
       if (fixed > left) return { reads: [], work: fixed, abandoned: true };
       const t = new Text(text), classed = [];

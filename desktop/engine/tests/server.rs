@@ -587,8 +587,8 @@ fn voice_12b_filters() {
     assert_eq!(edits::suggestions("Chloé'd gone home.", "Chloé had gone home.").len(), 1);
     assert_eq!(edits::voice_12b("I said okã then left.", "I said oka then left."), "I said oka then left.");
     assert!(edits::suggestions("I said okã then left.", "I said oka then left.").is_empty());
-    assert_eq!(edits::voice_12b("We use Ïleverage here.", "We use leverage here."), "We use Ïleverage here.");
-    assert_eq!(edits::suggestions("We use Ïleverage here.", "We use leverage here.").len(), 1);
+    assert_eq!(edits::voice_12b("We use ÏÏÏÏÏÏleverage here.", "We use leverage here."), "We use ÏÏÏÏÏÏleverage here.");
+    assert_eq!(edits::suggestions("We use ÏÏÏÏÏÏleverage here.", "We use leverage here.").len(), 1);
 }
 
 /// A 12B on a fake server: /models lists it, and each /completion is answered by `answer(sentence)`. Returns the URL and the

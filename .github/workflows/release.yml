@@ -1,5 +1,5 @@
 # Builds the Windows setup and the extension's .zip from this repo, so the files people download are the ones this code makes.
-# A tag such as v0.1.0 also makes a draft release with them. Run by hand, it only builds: the files are on the run's page.
+# A tag such as v0.1.0 also makes a draft release with them. Run by hand, it builds and signs them: the files are on the run's page.
 name: Build
 on:
   push:
@@ -51,7 +51,7 @@ jobs:
   # Apart from the build, so nothing that ran there can write to the repo.
   release:
     needs: build
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || github.ref_name == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -65,5 +65,6 @@ jobs:
         if: ${{ !github.event.repository.private }}
         uses: actions/attest@v4
         with: { subject-path: "dist/*" }
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --title "Nitpicky ${GITHUB_REF_NAME#v}" --generate-notes
+      - if: github.ref_type == 'tag'
+        run: gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --title "Nitpicky ${GITHUB_REF_NAME#v}" --generate-notes
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }

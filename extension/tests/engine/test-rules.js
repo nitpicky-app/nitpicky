@@ -12,8 +12,8 @@
 //     file is JS equal to Python.
 //
 // The page calls `await runRuleExamples({ only, thorough })` (loaded after the engine scripts, with rules.json beside it).
-const PUBLIC = require("path").join(__dirname, "..", "..", "public");
 const IS_NODE = typeof process !== "undefined" && !!process.versions?.node && typeof require === "function";
+const PUBLIC = IS_NODE && require("path").join(__dirname, "..", "..", "public");
 
 // ------------------------------------------------------------------------------------------------------------- the page: the examples
 if (!IS_NODE) {
