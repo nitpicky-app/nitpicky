@@ -1,0 +1,21 @@
+/* The Read aloud icons (icons.js voiceHtml), the same in the extension and the desktop app. Loading: the speaker's arcs warm up one after the other.
+   Speaking: five bars rise and fall out of step. Under a hover or keyboard focus a stop square replaces them. Only transforms and opacity move, only
+   while a reading is loading or speaking, and under reduced motion they hold still (arcs faint, bars at their drawn heights). */
+.voice-icon .arc, .voice-icon .bar { transform-box: fill-box; transform-origin: center; }
+.voice-icon .face, .voice-icon .stop { transition: opacity .12s ease-out; }
+.voice-icon .stop { opacity: 0; }
+:is(button, [role="button"]):is(:hover, :focus-visible) .voice-icon .face { opacity: .28; }
+:is(button, [role="button"]):is(:hover, :focus-visible) .voice-icon .stop { opacity: 1; }
+.voice-loading .arc { opacity: .35; animation: voice-warm 1.2s ease-in-out infinite; }
+.voice-loading .a2 { animation-delay: .25s; }
+.voice-speaking .bar { animation: voice-bar .8s ease-in-out infinite alternate; }
+.voice-speaking .b2 { animation-duration: .65s; animation-delay: -.2s; }
+.voice-speaking .b3 { animation-duration: .9s; animation-delay: -.5s; }
+.voice-speaking .b4 { animation-duration: .7s; animation-delay: -.35s; }
+.voice-speaking .b5 { animation-duration: .85s; animation-delay: -.1s; }
+@keyframes voice-warm { 50% { opacity: 1; } }
+@keyframes voice-bar { from { transform: scaleY(.4); } to { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .voice-icon .arc, .voice-icon .bar { animation: none !important; }
+  .voice-icon .face, .voice-icon .stop { transition: none !important; }
+}

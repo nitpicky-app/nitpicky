@@ -1,0 +1,48 @@
+[package]
+name = "nitpicky-app"
+version = "0.1.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "=2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.7", features = ["tray-icon"] }
+tauri-plugin-single-instance = "=2.5.5"
+tauri-plugin-global-shortcut = "=2.4.1"
+nitpicky-engine = { path = "../../engine" }
+nitpicky-server = { path = "../../server" }
+base64 = "0.23" # the extension's dictation audio (already in the lock, via tauri)
+ureq = { version = "3.5", default-features = false, features = ["native-tls"] } # the speech models' download (the one place this app opens a connection, on a click)
+sha2 = "0.10" # their checksums (already in the lock)
+nitpicky-win = { path = "../../win" }
+# The speed test (machine.rs) runs a small graph the way the models run.
+ort = "2.0.0-rc.15"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# Dictation: the microphone (dictate.rs), through WASAPI.
+cpal = "0.18.2"
+# "Start with Windows": the Run value (autostart.rs), as the setup window writes it.
+winreg = "0.56.0"
+# This computer's details and graphics cards (machine.rs: DXGI, memory, SMBIOS). Monitor work areas and scales (place.rs), the window-move hook (follow.rs), the setup's folder picker (setup.rs: Com, Shell).
+# The UI tests use the rest.
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Power",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+

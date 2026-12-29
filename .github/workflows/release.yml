@@ -1,0 +1,69 @@
+# Builds the Windows setup and the extension's .zip from this repo, so the files people download are the ones this code makes.
+# A tag such as v0.1.0 also makes a draft release with them. Run by hand, it only builds: the files are on the run's page.
+name: Build
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  # llama.cpp's own Windows build, which the setup carries unchanged. Raise both together.
+  LLAMA_BUILD: b13132
+  LLAMA_SHA256: 19059082b3e4d7bc300a0283c15238fb0e3050d366195a4d1248df429b3c33fa
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 26, cache: npm, cache-dependency-path: "**/package-lock.json" }
+      - name: The tag is the apps' version
+        if: github.ref_type == 'tag'
+        run: |
+          for f in desktop/app/src-tauri/tauri.conf.json desktop/setup/src-tauri/tauri.conf.json; do
+            [ "v$(node -p "require('./$f').version")" = "$GITHUB_REF_NAME" ] || { echo "$f has another version"; exit 1; }
+          done
+          grep -q "version: \"${GITHUB_REF_NAME#v}\"" extension/wxt.config.ts || { echo "extension/wxt.config.ts has another version"; exit 1; }
+      - run: for d in extension desktop/app desktop/setup; do (cd $d && npm ci); done
+      - run: node setup-grammar.mjs
+        working-directory: extension
+      - name: llama.cpp
+        run: |
+          curl -fsSL --retry 3 -o llama.zip "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_BUILD/llama-$LLAMA_BUILD-bin-win-vulkan-x64.zip"
+          echo "$LLAMA_SHA256  llama.zip" | sha256sum -c
+          mkdir llama && "$SYSTEMROOT/System32/tar.exe" -xf llama.zip -C llama  # these machines have no unzip
+      - name: The setup
+        run: node desktop/setup/scripts/build-setup.mjs --llama llama --out dist
+      - name: The extension
+        run: |
+          (cd extension && npx wxt zip && node tests/manifest-check.mjs)
+          cp extension/.output/nitpicky-*-chrome.zip dist/
+          cd dist && sha256sum * | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with: { name: nitpicky, path: dist, if-no-files-found: error }
+
+  # Apart from the build, so nothing that ran there can write to the repo.
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: nitpicky, path: dist }
+      - name: Sign where the files came from
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@v4
+        with: { subject-path: "dist/*" }
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --title "Nitpicky ${GITHUB_REF_NAME#v}" --generate-notes
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }

@@ -1,0 +1,26 @@
+{
+ "huck": {
+  "said": "You don't know about me without you have read a book by the name of The Adventures of Tom Sawyer; but that ain't no matter. That book was made by Mr. Mark Twain, and he told the truth, mainly.",
+  "standard": "You don't know about me without you have read a book by the name of The Adventures of Tom Sawyer; but that ain't no matter. That book was made by Mr. Mark Twain, and he told the truth, mainly.",
+  "gector-2024": "You don't know about me without having read a book by the name of The Adventures of Tom Sawyer; but that ain't no matter. That book was written by Mr. Mark Twain, and he told the truth, mainly.",
+  "coedit-large": "You don't know about me without you have read a book by the name of The Adventures of Tom Sawyer; but that ain't no matter. That book was written by Mr. Mark Twain, and he told the truth, mainly."
+ },
+ "friend": {
+  "said": "So I think your going to love this place. Its tiny, loud, and the tacos are sooo good. We should of gone last week lol",
+  "standard": "So I think you're going to love this place. It's tiny, loud, and the tacos are sooo good. We should have gone last week lol",
+  "gector-2024": "It is tiny, loud, and the tacos are sooo good.",
+  "coedit-large": "It's tiny and loud, and the tacos are sooo good."
+ },
+ "weekend": {
+  "said": "My brother and me went hiking on saturday and got lost, definately my fault. Rained all day, didn't care. Feet hurt, heart full.",
+  "standard": "My brother and I went hiking on Saturday and got lost, definitely my fault. Rained all day, didn't care. Feet hurt, heart full.",
+  "gector-2024": "My brother and I went hiking on Saturday and got lost, definitely my fault. It rained all day, didn't care. Feet hurt, heart full.",
+  "coedit-large": "My brother and I went hiking on Saturday and got lost, definitely my fault. It rained all day; I didn't care. My feet hurt, and my heart is full."
+ },
+ "argument": {
+  "said": "\"I told you it would rain, you never listen,\" she said. \"Me? I never said nothing,\" he said. Maybe he didnt. Maybe he just liked being wrong.",
+  "standard": "\"I told you it would rain, you never listen,\" she said. \"Me? I never said nothing,\" he said. Maybe he didn't. Maybe he just liked being wrong.",
+  "gector-2024": "\"I told you it would rain, you never listened,\" she said. \"Me? I never said anything,\" he said. Maybe he didn't. Maybe he just liked being wrong.",
+  "coedit-large": "\"I told you it would rain; you never listen,\" she said. \"Me? I never said nothing,\" he said. Maybe he didn't didn't. Maybe he just liked being wrong."
+ }
+}

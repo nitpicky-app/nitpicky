@@ -1,0 +1,14 @@
+[package]
+name = "nitpicky-server"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+# The Job Object that takes llama-server with the app when it dies. Win32_Security only because CreateJobObjectW's
+# signature names SECURITY_ATTRIBUTES; Win32_System_Threading for IO_COUNTERS in the extended limit struct;
+# Win32_Security_Cryptography for BCryptGenRandom (the per-start API key).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_JobObjects", "Win32_System_Threading"] }

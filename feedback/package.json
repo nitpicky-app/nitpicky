@@ -1,0 +1,15 @@
+{
+  "name": "nitpicky-feedback",
+  "private": true,
+  "description": "The opt-in feedback service: a Cloudflare Worker that stores accepted and rejected suggestions in a D1 database.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "export": "node export.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  }
+}

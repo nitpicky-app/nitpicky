@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nitpicky rewriter demo</title>
+<meta name="description" content="Try Nitpicky's rewriter in your browser: a clearer version of your text that still sounds like you.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<a href="https://nitpicky-app.github.io/nitpicky/" target="_blank" rel="noopener" aria-label="Nitpicky's website" style="display:inline-block;color:inherit"><svg class="wordmark" aria-hidden="true"><use href="wordmark.svg#wordmark"/></svg></a>
+<h1>Try the rewriter</h1>
+<p class="lead">Give it a paragraph and it writes a clearer version that should still sound like you. What it changed is marked.</p>
+
+<div class="examples"><span>Examples</span></div>
+
+<div class="desk" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))">
+<section class="side" aria-labelledby="yours">
+<header><h2 id="yours">Your text</h2></header>
+<div class="sheet">
+<div class="write"><textarea aria-labelledby="yours" autocomplete="off" maxlength="1000"></textarea></div>
+<div class="bar"><span class="count" style="flex:1"></span><button type="button" class="clear">Clear</button><button type="button" class="main go">Rewrite</button></div>
+</div>
+</section>
+<section class="side" aria-labelledby="theirs">
+<header><h2 id="theirs">Rewrite</h2></header>
+<p class="note say" role="status"></p>
+<button type="button" class="main fetch" hidden></button>
+<progress max="1" hidden aria-label="Rewriting"></progress>
+<p class="result" hidden></p>
+<p class="note bad warn" hidden></p>
+<div class="actions" hidden><button type="button" class="copy">Copy</button><button type="button" class="use">Use as my text</button></div>
+</section>
+</div>
+
+<div class="fine">
+<p>Read a rewrite before you use it. It sometimes drops a detail or changes what a sentence claims.</p>
+<p>The model runs in your browser, on your own computer: your text isn't sent anywhere. It is downloaded from Hugging Face once and kept in this site's storage; clearing the site's data removes it. It needs a computer with about 4 GB of free memory.</p>
+<p>The <a href="https://github.com/nitpicky-app/nitpicky" target="_blank" rel="noopener">Windows app and browser extension</a> are free and quicker. They also check a rewrite for new grammar mistakes, which this page doesn't. Model: <a href="https://huggingface.co/nitpicky-app/rewriter-2b" target="_blank" rel="noopener">Rewriter 2B</a>.</p>
+</div>
+</main>
+<script src="ai-tells.js"></script>
+<script src="llm-engine.js"></script>
+<script src="writing-tools.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const area = $("textarea"), go = $(".go"), say = $(".say"), bar = $("progress"), result = $(".result"), warn = $(".warn"), actions = $(".actions"), fetchIt = $(".fetch");
+const EXAMPLES = {
+  "Work email": "We are currently in the process of reviewing your application, and we will be getting back to you as soon as we possibly can with an update on where things stand.",
+  "My dog": "My dog, who is a golden retriever and is about six years old, has this habit of bringing me a shoe every time I come home from work, which is weird but also kind of the best part of my day.",
+  "Thank-you note": "I've been meaning to tell you that the dinner we had last weekend was one of the best meals that I've had in a really long time, and I wanted to say thanks for having us over.",
+};
+let running = null, text = "", engine = null, ready = false;
+
+const tell = (words, bad = false) => { say.textContent = words; say.classList.toggle("bad", bad); };
+function fit() {
+  area.style.height = "auto"; area.style.height = `${area.scrollHeight}px`;
+  $(".count").textContent = `${[...area.value].length.toLocaleString("en")} of 1,000`;
+  go.disabled = !ready || !running && !area.value.trim();
+}
+function busy(on) { running = on; go.textContent = on ? "Stop" : "Rewrite"; bar.hidden = !on; bar.removeAttribute("value"); fit(); }
+
+// The model, downloaded once. The visitor is asked first: it's 2 GB.
+const gigabytes = (n) => `${(n / 1e9).toFixed(1)} GB`;
+let Wllama, file, url;
+async function open() {
+  try {
+    ({ Wllama } = await import("./wllama/index.min.js"));
+    const { repo, files } = (await (await fetch("model-downloads.json")).json()).find((l) => l.id === "rewriter-2b");
+    file = files[0]; url = `https://huggingface.co/${repo}/resolve/main/${file.path ?? file.name}`;
+    if ((await new Wllama({ default: "wllama/wllama.wasm" }).modelManager.getModels()).some((m) => m.url === url)) return load();
+    tell("The rewriter runs in your browser, so it is downloaded first. This happens once.");
+    fetchIt.textContent = `Download the rewriter (${gigabytes(file.bytes)})`; fetchIt.hidden = false;
+  } catch (e) { console.error(e); tell("This browser can't run the rewriter. Try the newest Chrome, Edge or Firefox.", true); }
+}
+async function load() {
+  fetchIt.hidden = true; bar.hidden = false; bar.removeAttribute("value"); tell("Starting…");
+  try {
+    engine = new Wllama({ default: new URL("wllama/wllama.wasm", location.href).href }, { suppressNativeLog: true });
+    await engine.loadModelFromUrl(url, { n_ctx: 2048, n_parallel: 1, n_threads: Math.max(1, Math.min(8, Math.ceil((navigator.hardwareConcurrency || 2) / 2))),
+      progressCallback: ({ loaded, total }) => {
+        if (loaded < total) { bar.value = loaded / total; tell(`${gigabytes(loaded)} of ${gigabytes(total)}`); }
+        else { bar.removeAttribute("value"); tell("Starting the rewriter… This can take a minute."); }
+      } });
+    ready = true; bar.hidden = true; tell("Your rewrite will be here."); fit();
+  } catch (e) {
+    console.error(e); engine?.exit().catch(() => {});
+    bar.hidden = true; fetchIt.hidden = false; fetchIt.textContent = "Try again";
+    tell(`The rewriter couldn't be started in this browser (${e.message}). It may need more memory or free space than there is.`, true);
+  }
+}
+fetchIt.onclick = load;
+
+// The requests writing-tools.js makes of llama.cpp's server, answered by llama.cpp in this page.
+const post = (stop) => async (route, body, wrote) => {
+  if (route === "info") return { model: file.name };
+  if (route === "/tokenize") return { tokens: await engine.tokenize(body.content, { addSpecial: false }) };
+  if (route === "/detokenize") return { content: await engine.detokenize(body.tokens) };
+  const { n_predict, ...ask } = body;
+  let content = "";
+  for await (const part of await engine.createCompletion({ ...ask, max_tokens: n_predict, stream: true, abortSignal: stop })) {
+    content += part.choices[0]?.text ?? "";
+    wrote?.(part.choices[0]?.text?.length ?? 0);
+  }
+  return { content, tokens: body.return_tokens ? await engine.tokenize(content, { addSpecial: false }) : [] };  // it doesn't give the tokens it wrote
+};
+
+function show(answer) {
+  text = answer.text; result.textContent = "";
+  for (const { text, changed, removed } of answer.parts) {
+    if (!changed) { result.append(text); continue; }
+    const el = document.createElement(text ? "mark" : "del"); el.textContent = text || removed; result.append(el);
+  }
+  result.hidden = actions.hidden = false;
+  tell(answer.parts.every((p) => !p.changed) ? "It found nothing to change." : "");
+  warn.hidden = !answer.problems.length; warn.textContent = answer.problems.length ? `This one didn't pass every check: ${answer.problems[0]}` : "";
+}
+
+async function rewrite() {
+  const mine = new AbortController(), own = area.value;
+  busy(mine); tell("Rewriting…"); result.hidden = actions.hidden = warn.hidden = true;
+  let last = null;
+  try {
+    const got = await NitpickyTools.rewriteWithModel(own, () => mine !== running, null, { post: post(mine.signal), onShare: (share) => { if (mine === running) { bar.value = share; tell(`Rewriting… ${Math.round(share * 100)}%`); } } });
+    last = { text: got.text, problems: got.problems.flat(), parts: NitpickyTools.rewriteMarks(own, got.text) };
+  } catch (e) { if (mine === running) console.error(e); }
+  if (mine !== running) return; // stopped
+  busy(null);
+  if (last) show(last); else tell("The rewrite failed. Try again.", true);
+}
+
+go.onclick = () => { if (running) { running.abort(); busy(null); tell("Stopped."); } else rewrite(); };
+area.oninput = fit;
+area.onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !go.disabled && !running) { e.preventDefault(); rewrite(); } };
+$(".clear").onclick = () => { area.value = ""; fit(); area.focus(); };
+$(".use").onclick = () => { area.value = text; fit(); area.focus(); };
+$(".copy").onclick = async (e) => { const b = e.target; try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Couldn't copy"; } setTimeout(() => (b.textContent = "Copy"), 1500); };
+for (const [name, words] of Object.entries(EXAMPLES)) {
+  const b = document.createElement("button"); b.type = "button"; b.textContent = name; b.onclick = () => { area.value = words; fit(); area.focus(); }; $(".examples").append(b);
+}
+addEventListener("resize", fit);
+area.value = EXAMPLES["Work email"]; fit();
+open();
+document.fonts?.ready.then(fit);
+</script>
+</body>
+</html>

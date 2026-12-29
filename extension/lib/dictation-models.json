@@ -1,0 +1,60 @@
+[
+ {
+  "id": "cohere-nano",
+  "name": "Cohere Transcribe 2 Nano",
+  "role": "balanced",
+  "apps": [
+   "desktop"
+  ],
+  "arch": "encdec",
+  "downloadMb": 514,
+  "memoryGb": 0.87,
+  "werClean": 0.02306,
+  "werOther": 0.04421,
+  "secondsPer10s": {
+   "desktop": 0.237
+  },
+  "licence": "Apache-2.0",
+  "credit": "Cohere and Cohere Labs (CohereLabs/cohere-transcribe-2.0-nano); int8 ONNX export by joeleaver",
+  "url": "https://huggingface.co/motrky/cohere-transcribe-2-nano-onnx",
+  "files": {
+   "encoder.int8.onnx": "https://huggingface.co/motrky/cohere-transcribe-2-nano-onnx/resolve/main/encoder.int8.onnx",
+   "decoder.int8.onnx": "https://huggingface.co/motrky/cohere-transcribe-2-nano-onnx/resolve/main/decoder.int8.onnx",
+   "vocab.txt": "https://huggingface.co/motrky/cohere-transcribe-2-nano-onnx/resolve/main/vocab.txt"
+  },
+  "sha256": {
+   "encoder.int8.onnx": "f14a04cc1243bcaff076371161db4e05e57b7d767759265e482df7bb718c57f8",
+   "decoder.int8.onnx": "b9854d81d400fa33cbf7ceebfd56854a3cd6193503fa39e14519fd611348e77b",
+   "vocab.txt": "f0b710a6856b224c816a99d24d10b88824f6e9ce751aee58e31ab2d223e14362"
+  }
+ },
+ {
+  "id": "cohere-nano",
+  "name": "Cohere Transcribe 2 Nano",
+  "role": "small",
+  "apps": [
+   "extension"
+  ],
+  "arch": "encdec",
+  "downloadMb": 514,
+  "memoryGb": 0.87,
+  "werClean": 0.02306,
+  "werOther": 0.04421,
+  "secondsPer10s": {
+   "extension": 0.6
+  },
+  "licence": "Apache-2.0",
+  "credit": "Cohere and Cohere Labs (CohereLabs/cohere-transcribe-2.0-nano); int8 ONNX export by joeleaver",
+  "url": "https://huggingface.co/motrky/cohere-transcribe-2-nano-onnx",
+  "files": {
+   "encoder.int8.onnx": "https://huggingface.co/motrky/cohere-transcribe-2-nano-onnx/resolve/main/encoder.int8.onnx",
+   "decoder.int8.onnx": "https://huggingface.co/motrky/cohere-transcribe-2-nano-onnx/resolve/main/decoder.int8.onnx",
+   "vocab.txt": "https://huggingface.co/motrky/cohere-transcribe-2-nano-onnx/resolve/main/vocab.txt"
+  },
+  "sha256": {
+   "encoder.int8.onnx": "f14a04cc1243bcaff076371161db4e05e57b7d767759265e482df7bb718c57f8",
+   "decoder.int8.onnx": "b9854d81d400fa33cbf7ceebfd56854a3cd6193503fa39e14519fd611348e77b",
+   "vocab.txt": "f0b710a6856b224c816a99d24d10b88824f6e9ce751aee58e31ab2d223e14362"
+  }
+ }
+]

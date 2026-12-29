@@ -1,0 +1,15 @@
+{
+  "measured": "2026-12-12, idle, plugged in",
+  "name": "32 GB DDR5 RAM and an Intel Core Ultra 9 285H",
+  "usedThreads": 4,
+  "headroom": 1.1,
+  "machine": { "cpu": "Intel(R) Core(TM) Ultra 9 285H", "cores": 16, "threads": 16, "baseMhz": 3686, "ramGb": 31.5, "memType": "LPDDR5", "memMhz": 8533 },
+  "bench": {
+    "extension": { "single": 289, "multi": 906, "memGbps": 21.0 },
+    "desktop": { "single": 877, "multi": 2969, "memGbps": 19.4 }
+  },
+  "seconds": {
+    "extension": { "light": 0.08, "standard": 0.14, "thorough": 0.23 },
+    "desktop": { "light": 0.066, "standard": 0.19, "thorough": 0.27, "deberta-large": 0.27, "12b": 1.86 }
+  }
+}

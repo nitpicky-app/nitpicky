@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The setup window: dragging by its own title bar. Everything else goes through the app's own commands.",
+  "windows": ["setup"],
+  "permissions": ["core:window:allow-start-dragging"]
+}

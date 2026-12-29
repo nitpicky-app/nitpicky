@@ -1,0 +1,76 @@
+/* Nitpicky's design tokens. One source for the Svelte
+   pages and, copied into its shadow DOM, the in-page UI. Light is the default; Dark follows the system unless the Theme setting
+   picks one ([data-theme] on the root element). */
+@font-face { font-family: "Nitpicky UI"; src: url("/fonts/atkinson-hyperlegible-next-latin.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+
+:root {
+  --page: #fffaf0;
+  --surface: #fffaf0;
+  --surface-sunk: #e9f0ec;
+  --ink: #1b1a17;
+  --muted: #5a5448;
+  --line: #ddd3c1;
+  --error: #c8384a;
+  --suggestion: #c99a1f;
+  --accepted: rgba(84, 160, 106, .28);
+  --accepted-solid: #3e8f5a;
+  --teal: #b9d9e0;
+  --swash: #b9d9e0;
+  --on-accent: #10282d;
+  --card: #1b1a17;
+  --card-ink: #f4efe5;
+  --card-line: #2c2a25;
+
+  --font: "Nitpicky UI", "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* A modular scale (major third, 1.25) from a 14px base. */
+  --text-xs: 11.2px; --text-sm: 12.5px; --text-base: 14px; --text-md: 17.5px; --text-lg: 21.9px; --text-xl: 27.3px; --text-2xl: 34.2px;
+  --space-1: 4px; --space-1-5: 6px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px;
+  --space-4-5: 18px;
+  --radius-card: 14px; --radius-button: 10px; --radius-pill: 999px;
+  --shadow-card: 0 12px 28px -14px rgba(40, 30, 10, .55);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page: #1c1a16;
+    --surface: #26231d;
+    --surface-sunk: #211e19;
+    --ink: #f2ece0;
+    --muted: #b3aa98;
+    --line: #3a352c;
+    --error: #e8687a;
+    --suggestion: #e0b54a;
+    --accepted: rgba(110, 190, 130, .3);
+    --accepted-solid: #6ebe82;
+    --teal: #7fb6c2;
+    --swash: #2f5a64;
+    --on-accent: #0f1f22;
+    --card: #26231d;
+    --card-ink: #f2ece0;
+    --card-line: #4a443a;
+    --shadow-card: 0 14px 30px -14px rgba(0, 0, 0, .8);
+    color-scheme: dark;
+  }
+}
+
+[data-theme="dark"] {
+  --page: #1c1a16;
+  --surface: #26231d;
+  --surface-sunk: #211e19;
+  --ink: #f2ece0;
+  --muted: #b3aa98;
+  --line: #3a352c;
+  --error: #e8687a;
+  --suggestion: #e0b54a;
+  --accepted: rgba(110, 190, 130, .3);
+  --accepted-solid: #6ebe82;
+  --teal: #7fb6c2;
+  --swash: #2f5a64;
+  --on-accent: #0f1f22;
+  --card: #26231d;
+  --card-ink: #f2ece0;
+  --card-line: #4a443a;
+  --shadow-card: 0 14px 30px -14px rgba(0, 0, 0, .8);
+  color-scheme: dark;
+}

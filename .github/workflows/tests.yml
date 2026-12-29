@@ -1,0 +1,96 @@
+# Everything that runs without the model files (they aren't in git). The tests that compare the engines need them and run by hand: CONTRIBUTING.md.
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  extension:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 26, cache: npm, cache-dependency-path: extension/package-lock.json }
+      - run: npm ci && node setup-grammar.mjs
+        working-directory: extension
+      - run: npm run check
+        working-directory: extension
+      - name: Script tests
+        working-directory: extension/tests/engine
+        run: |
+          failed=0
+          for f in test-*.js; do echo "== $f"; node "$f" || failed=1; done
+          exit $failed
+      - run: node --test tests/*.test.*
+        working-directory: extension
+      - name: Builds and their manifests
+        working-directory: extension
+        run: |
+          npm run build
+          node tests/manifest-check.mjs
+          npm run build:firefox
+          node tests/manifest-check.mjs .output/firefox-mv2
+          for f in contrast models desktop; do node tests/$f-check.mjs; done
+      - name: Page tests in headless Chrome
+        working-directory: extension
+        run: |
+          npm run build:test
+          node tests/run-page-tests.mjs --timeout 300 "demo.html?test" "popup.html?test" "setup.html?test" "setup.html?test&fix" "start.html?test" "docspage.html?test" "motion-test.html?test"
+
+  desktop-pages:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 26, cache: npm, cache-dependency-path: "**/package-lock.json" }
+      - run: for d in extension desktop/app desktop/setup; do (cd $d && npm ci); done
+      - run: node setup-grammar.mjs  # the desktop pages use files from the extension
+        working-directory: extension
+      - run: npm run check && npx vite build --config vite.test.config.ts && npm test
+        working-directory: desktop/app
+      - run: npm run check && npm run build && npm test
+        working-directory: desktop/setup
+
+  rust:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 26, cache: npm, cache-dependency-path: "**/package-lock.json" }
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+          key: rust-${{ hashFiles('desktop/Cargo.lock') }}
+      - run: for d in extension desktop/app; do (cd $d && npm ci); done
+      - run: node setup-grammar.mjs  # the desktop pages use files from the extension
+        working-directory: extension
+      - run: cargo test --release --locked -p nitpicky-engine --lib
+        working-directory: desktop
+      - run: cargo test --release --locked -p nitpicky-win --lib
+        working-directory: desktop
+      - run: cargo test --release --locked -p nitpicky-app --bins
+        working-directory: desktop
+
+  feedback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 26, cache: npm, cache-dependency-path: feedback/package-lock.json }
+      - run: npm ci && npm test
+        working-directory: feedback

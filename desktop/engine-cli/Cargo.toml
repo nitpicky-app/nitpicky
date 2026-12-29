@@ -1,0 +1,9 @@
+[package]
+name = "nitpicky-engine-cli"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+nitpicky-engine = { path = "../engine" }
+serde_json = "1"
+serde = { version = "1.0.229", features = ["derive"] }

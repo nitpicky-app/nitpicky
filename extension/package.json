@@ -1,0 +1,20 @@
+{
+  "name": "nitpicky-extension",
+  "private": true,
+  "scripts": {
+    "postinstall": "wxt prepare",
+    "build": "wxt build",
+    "build:test": "wxt build --mode test",
+    "build:firefox": "wxt build -b firefox",
+    "dev": "wxt",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test:speed": "node --test tests/speed.test.mjs"
+  },
+  "devDependencies": {
+    "@wxt-dev/module-svelte": "2.0.5",
+    "svelte": "5.57.3",
+    "svelte-check": "4.7.8",
+    "typescript": "6.0.3",
+    "wxt": "0.21.5"
+  }
+}

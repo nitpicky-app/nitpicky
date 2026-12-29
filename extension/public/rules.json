@@ -1,0 +1,970 @@
+[
+ {
+  "id": "grammar-model",
+  "group": "checks",
+  "name": "Grammar check",
+  "description": "Fixes grammar slips such as verb forms, articles and word order.",
+  "example": {
+   "text": "He is more taller than me.",
+   "on": "He is taller than me.",
+   "off": "He is more taller than me."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "easy-model",
+  "group": "checks",
+  "name": "Easy-mistakes check",
+  "description": "A second, smaller check that catches everyday slips like could of and run-together sentences.",
+  "example": {
+   "text": "It was raining so we stayed inside we watched a movie.",
+   "on": "It was raining so we stayed inside. We watched a movie.",
+   "off": "It was raining so we stayed inside we watched a movie."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "soundalike",
+  "group": "checks",
+  "name": "Sound-alike words",
+  "description": "Fixes words that sound the same, like your and you're or their and there.",
+  "example": {
+   "text": "Their going to the park tomorrow.",
+   "on": "They're going to the park tomorrow.",
+   "off": "They are going to the park tomorrow."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "possessive",
+  "group": "checks",
+  "name": "Possessive apostrophes",
+  "description": "Fixes missing or extra apostrophes in words like dog's and dogs.",
+  "example": {
+   "text": "My mothers car is in the garage.",
+   "on": "My mother's car is in the garage.",
+   "off": "My mothers car is in the garage.",
+   "isolate": [
+    "grammar-model",
+    "easy-model",
+    "real-words",
+    "spelling",
+    "soundalike"
+   ]
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "spelling",
+  "group": "checks",
+  "name": "Spelling fixes",
+  "description": "Fixes a misspelled word when it is sure which word you meant.",
+  "example": {
+   "text": "The kid was mischievious.",
+   "on": "The kid was mischievous.",
+   "off": "The kid was mischievious."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "contractions",
+  "group": "checks",
+  "name": "Missing apostrophes in contractions",
+  "description": "Puts the apostrophe back in words like dont, im and thats.",
+  "example": {
+   "text": "I dont know if hes coming.",
+   "on": "I don't know if he's coming.",
+   "off": "I dont know if hes coming.",
+   "isolate": [
+    "grammar-model",
+    "easy-model",
+    "real-words",
+    "soundalike",
+    "possessive",
+    "spelling",
+    "contractions-missing-apostrophe"
+   ]
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "spacing",
+  "group": "checks",
+  "name": "Space after punctuation",
+  "description": "Adds the missing space after a comma or full stop between two words.",
+  "example": {
+   "text": "Please sign here,then wait.",
+   "on": "Please sign here, then wait.",
+   "off": "Please sign here,then wait."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "context",
+  "group": "checks",
+  "name": "Spelling reads the sentence",
+  "description": "Uses the rest of the sentence to choose between possible spellings of a word.",
+  "example": {
+   "text": "I need to cach the bus.",
+   "on": "I need to catch the bus.",
+   "off": "I need to cache the bus.",
+   "browser": {
+    "text": "I need to cach the bus.",
+    "isolate": [
+     "real-words",
+     "grammar-model",
+     "easy-model"
+    ],
+    "on": "I need to catch the bus.",
+    "off": "I need to cache the bus."
+   }
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "channel",
+  "group": "checks",
+  "name": "Typo patterns",
+  "description": "Uses the way people usually mistype to find the word you meant, even when it is two or three letters away.",
+  "example": {
+   "text": "That was incidently funny.",
+   "on": "That was incidentally funny.",
+   "off": "That was incidently funny."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "spell-first",
+  "group": "checks",
+  "name": "Spelling before guesses",
+  "description": "A misspelled word gets its spelling fix first, ahead of the grammar check's guess at that word.",
+  "example": {
+   "text": "Thank you for both explainations.",
+   "on": "Thank you for both explanations.",
+   "off": "Thank you for both explainations.",
+   "fed": "I do n't want to go."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "real-words",
+  "group": "checks",
+  "name": "Wrong real words",
+  "description": "Catches real words that are wrong in context, like will for well.",
+  "example": {
+   "text": "He plays the piano very will.",
+   "on": "He plays the piano very well.",
+   "off": "He plays the piano very will."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "missing-words",
+  "group": "checks",
+  "name": "Missing small words",
+  "description": "Adds a missing small word like to, the or of.",
+  "example": {
+   "text": "I like go swimming.",
+   "on": "I like to go swimming.",
+   "off": "I like go swimming."
+  },
+  "default": true,
+  "apps": [
+   "desktop"
+  ]
+ },
+ {
+  "id": "split-stops",
+  "main": true,
+  "group": "checks",
+  "name": "Run-together sentences",
+  "description": "Puts a full stop between two sentences that were joined without one.",
+  "example": {
+   "text": "Three countries signed orders, Sweden ordered 18 helicopters.",
+   "on": "Three countries signed orders. Sweden ordered 18 helicopters.",
+   "off": "Three countries signed orders, Sweden ordered 18 helicopters."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "run-ons",
+  "main": true,
+  "group": "checks",
+  "name": "Long run-on sentences",
+  "description": "Adds a full stop or comma inside a very long sentence where it is sure one belongs.",
+  "example": {
+   "text": "She opened the door and looked outside at the garden where the flowers were blooming and the birds were singing and the sun was shining brightly over the hills behind the old barn and then she smiled",
+   "on": "She opened the door and looked outside at the garden, where the flowers were blooming and the birds were singing and the sun was shining brightly over the hills behind the old barn. And then she smiled",
+   "off": "She opened the door and looked outside at the garden, where the flowers were blooming and the birds were singing and the sun was shining brightly over the hills behind the old barn and then she smiled"
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "long-sentences",
+  "main": true,
+  "group": "checks",
+  "name": "Long sentence suggestions",
+  "description": "Suggests where to break a very long sentence that has no clear break.",
+  "example": {
+   "text": "She opened the door and looked outside at the garden where the flowers were blooming and the birds were singing and the sun was shining brightly over the hills behind the old barn and then she smiled",
+   "on": "She opened the door and looked outside at the garden, where the flowers were blooming and the birds were singing and the sun was shining brightly over the hills behind the old barn. And then she smiled",
+   "off": "She opened the door and looked outside at the garden where the flowers were blooming and the birds were singing and the sun was shining brightly over the hills behind the old barn. And then she smiled"
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "cardTip": "Breaking up a long sentence is your call. Reject it if you want it to run on."
+ },
+ {
+  "id": "cap1",
+  "main": true,
+  "group": "adds",
+  "name": "Capital at the start",
+  "description": "Capitalizes the first word of your message when the rest of your writing uses normal capitals.",
+  "example": {
+   "text": "but also I would like to say sorry.",
+   "on": "But also I would like to say sorry.",
+   "off": "but also I would like to say sorry."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "tip": "This does nothing on Light: the small Light model never does this.",
+  "cardTip": "Only suggested when the rest of your text uses capitals. Reject it if the lowercase start is on purpose."
+ },
+ {
+  "id": "capitals",
+  "main": true,
+  "group": "adds",
+  "name": "Capitals after full stops",
+  "description": "Capitalizes a lowercase i and the first word after a full stop, in text that otherwise uses capitals.",
+  "example": {
+   "text": "We met on Monday. then we left. i was happy.",
+   "on": "We met on Monday. Then we left. I was happy.",
+   "off": "We met on Monday. then we left. I was happy."
+  },
+  "default": false,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "tip": "Off by default: the other checks already do this in most cases.",
+  "cardTip": "Only suggested when the rest of your text uses capitals. Reject it if the lowercase is your style."
+ },
+ {
+  "id": "bracket",
+  "group": "adds",
+  "name": "Spaces around brackets",
+  "description": "Adds the missing spaces around a bracketed phrase, like word (a few words) word.",
+  "example": {
+   "text": "He left(and never came back)yesterday.",
+   "on": "He left (and never came back) yesterday.",
+   "off": "He left(and never came back)yesterday."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "title",
+  "main": true,
+  "group": "adds",
+  "name": "Titles like Dr. and Mr.",
+  "description": "Writes dr, mr, mrs and ms before a name as Dr., Mr., Mrs. and Ms.",
+  "example": {
+   "text": "I think mr smith knows. He said so.",
+   "on": "I think Mr. Smith knows. He said so.",
+   "off": "I think mr Smith knows. He said so."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "overreg",
+  "group": "adds",
+  "name": "Wrong past tenses and plurals",
+  "description": "Fixes forms like layed and runned that follow the regular pattern but are wrong, and he don't and I seen (he doesn't, I saw).",
+  "example": {
+   "text": "She runned home after school.",
+   "on": "She ran home after school.",
+   "off": "She runned home after school."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "semi",
+  "group": "adds",
+  "name": "Semicolon for an apostrophe",
+  "description": "Fixes a semicolon typed instead of an apostrophe, like that;s.",
+  "example": {
+   "text": "That;s why I left.",
+   "on": "That's why I left.",
+   "off": "That;s why I left."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "contractions-missing-apostrophe",
+  "group": "adds",
+  "name": "Apostrophe in dont, im, cant",
+  "description": "Gives the apostrophe back in words like dont, im and cant before any other check touches them, so im becomes I'm. Text with no capital letters is left alone.",
+  "example": {
+   "text": "Hello there, im making a bot.",
+   "on": "Hello there, I'm making a bot.",
+   "off": "Hello there, Im making a bot."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "phrases",
+  "group": "adds",
+  "name": "Common slips: anyway to, some one, with out",
+  "description": "Fixes about 100 common slips from a fixed list, like is there anyway to, some one and with out. It leaves the words alone where they can be right, like every one of them.",
+  "example": {
+   "text": "Is there anyway to get my old phone back?",
+   "on": "Is there any way to get my old phone back?",
+   "off": "Is there anyway to get my old phone back?"
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "name-capitals",
+  "main": true,
+  "group": "adds",
+  "name": "Capitals in names: gmail, youtube, pdf",
+  "description": "Gives well-known names and abbreviations their capitals, such as Gmail, YouTube and PDF. Text with no capital letters is left alone.",
+  "example": {
+   "text": "I sent it from my gmail account.",
+   "on": "I sent it from my Gmail account.",
+   "off": "I sent it from my gmail account."
+  },
+  "default": false,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "tip": "Off by default: many people write these names in small letters on purpose."
+ },
+ {
+  "id": "split",
+  "group": "adds",
+  "name": "Words split by a stray space",
+  "description": "Joins a word that a stray space has split, like shoul dn't.",
+  "example": {
+   "text": "You shoul dn't worry about it.",
+   "on": "You shouldn't worry about it.",
+   "off": "You should don't worry about it."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "too",
+  "group": "adds",
+  "name": "Too instead of to",
+  "description": "Fixes too written for to before a verb, as in want too go, and of written for off after a verb, as in turn of the lights.",
+  "example": {
+   "text": "We want too go home early.",
+   "on": "We want to go home early.",
+   "off": "We want too go home early.",
+   "isolate": [
+    "grammar-model",
+    "easy-model",
+    "real-words"
+   ]
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "dup",
+  "group": "adds",
+  "name": "Doubled small words",
+  "description": "Removes a doubled small word like the the or to to.",
+  "example": {
+   "text": "Send it to to me.",
+   "on": "Send it to me.",
+   "off": "Send it to to me."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "than",
+  "group": "adds",
+  "name": "That instead of than",
+  "description": "Fixes that written for than after a comparison, like more that 50.",
+  "example": {
+   "text": "More that 50 people came to the party.",
+   "on": "More than 50 people came to the party.",
+   "off": "More that 50 people came to the party."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "spelling-dialect",
+  "main": true,
+  "group": "adds",
+  "name": "Spelling of your dialect",
+  "description": "Changes a spelling from another English (colour in US, color in UK) to the one in your dialect. Pick the dialect in Settings.",
+  "example": {
+   "text": "I like the colour of the centre.",
+   "on": "I like the color of the center.",
+   "off": "I like the colour of the centre."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "tip": "On by default. Our test sets keep each writer's own spelling, so on them this fix counts every other-dialect spelling as a mistake and scores lower. Turn it off there to get the test-set numbers.",
+  "cardTip": "This is the spelling for your dialect. Change the dialect in Settings, or turn this off in Customize rules."
+ },
+ {
+  "id": "stray-quote",
+  "group": "adds",
+  "name": "Stray quotation mark",
+  "description": "Removes a lone quotation mark left after the end of a sentence.",
+  "example": {
+   "text": "\"It was fine,\" he said. \"",
+   "on": "\"It was fine,\" he said.",
+   "off": "\"It was fine,\" he said. \""
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "lower-guard",
+  "main": true,
+  "group": "voice",
+  "name": "All-lowercase text stays lowercase",
+  "description": "Adds no capital letters to text you wrote entirely in lowercase.",
+  "example": {
+   "text": "i went to the store and i bought milk",
+   "on": "i went to the store and i bought milk",
+   "off": "I went to the store and I bought milk"
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Text you wrote in lowercase can get capital letters, such as I and the start of sentences."
+ },
+ {
+  "id": "final-stop",
+  "main": true,
+  "group": "voice",
+  "name": "No mark added to chat lines",
+  "description": "Adds no full stop or question mark to a line you wrote without one. After a sentence of yours that ends with one, a full sentence that closes on please or thanks gets a full stop.",
+  "example": {
+   "text": "I love the new version",
+   "on": "I love the new version",
+   "off": "I love the new version."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "A line you wrote without a final mark can get a full stop or question mark."
+ },
+ {
+  "id": "chat-words",
+  "main": true,
+  "group": "voice",
+  "name": "Chat slang and drawn-out words",
+  "description": "Leaves chat words like thx and tryna, and words stretched on purpose like sooo, alone.",
+  "example": {
+   "text": "tryna fix it lowkey",
+   "on": "tryna fix it lowkey",
+   "off": "trend fix it lowkey"
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Slang and stretched words can be changed into other words."
+ },
+ {
+  "id": "inline-code",
+  "group": "voice",
+  "name": "Text in code quotes",
+  "description": "Leaves text between backticks alone.",
+  "example": {
+   "text": "Run `buld all` now.",
+   "on": "Run `buld all` now.",
+   "off": "Run `build all` now."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Words inside backticks can be spell-checked like ordinary text."
+ },
+ {
+  "id": "quoted",
+  "main": true,
+  "group": "voice",
+  "name": "Words in quotes",
+  "description": "Leaves a word alone when it is the only thing in quotation marks, like when you write about a word.",
+  "example": {
+   "text": "The word \"recieve\" is commonly misspelled.",
+   "on": "The word \"recieve\" is commonly misspelled.",
+   "off": "The word \"receive\" is commonly misspelled."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "A word in quotes can be corrected even when you are writing about the word itself."
+ },
+ {
+  "id": "names",
+  "group": "voice",
+  "name": "Names",
+  "description": "Leaves capitalized words in the middle of a sentence alone, since they are usually names.",
+  "example": {
+   "text": "I had lunch with Accordino today.",
+   "on": "I had lunch with Accordino today.",
+   "off": "I had lunch with Accordion today."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Names and other capitalized words can be spell-checked and changed."
+ },
+ {
+  "id": "foreign",
+  "group": "voice",
+  "name": "Other languages",
+  "description": "Leaves a sentence written in another language alone.",
+  "example": {
+   "text": "Flamengo fez 21 faltas jogando contra o Boavista, quase o dobro do adversario.",
+   "on": "Flamengo fez 21 faltas jogando contra o Boavista, quase o dobro do adversario.",
+   "off": "Flamengo fez 21 faults jogando contra o Boavista, quasi o dobro do adversarial."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Sentences in other languages can be changed as if their words were English typos."
+ },
+ {
+  "id": "affix",
+  "group": "voice",
+  "name": "Prefixes and endings",
+  "description": "Keeps the start or ending you added to a word, like re in redescribed, when fixing it.",
+  "example": {
+   "text": "I redescribed it yesterday.",
+   "on": "I redescribed it yesterday.",
+   "off": "I described it yesterday."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "A fix can drop the start or ending you added, which reverses the meaning."
+ },
+ {
+  "id": "risky",
+  "group": "voice",
+  "name": "Risky spelling changes",
+  "description": "Changes a word's first letter, or three or more letters, only when the fix is clearly the best one.",
+  "example": {
+   "text": "He loves aprodites so much.",
+   "on": "He loves aprodites so much.",
+   "off": "He loves parodies so much."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "A big spelling change can be made on a guess, like turning a rare word into a common one."
+ },
+ {
+  "id": "web-words",
+  "group": "voice",
+  "name": "Common web words",
+  "description": "Leaves words that are rare in dictionaries but common online alone.",
+  "example": {
+   "text": "Did you see the gow trailer?",
+   "on": "Did you see the gow trailer?",
+   "off": "Did you see the grow trailer?"
+  },
+  "default": true,
+  "apps": [
+   "desktop"
+  ],
+  "off_note": "Online words missing from the dictionary can be changed into other words."
+ },
+ {
+  "id": "abbreviations",
+  "group": "voice",
+  "name": "Abbreviations without vowels",
+  "description": "Leaves short forms with no vowels, like pfp, alone.",
+  "example": {
+   "text": "I have three tbrs on my shelf.",
+   "on": "I have three tbrs on my shelf.",
+   "off": "I have three tubes on my shelf."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Abbreviations can be changed into other words."
+ },
+ {
+  "id": "identifiers",
+  "group": "voice",
+  "name": "Handles, tags and links",
+  "description": "Leaves @handles, #tags, links, file names and words with numbers or underscores alone.",
+  "example": {
+   "text": "Follow @recieve on social.",
+   "on": "Follow @recieve on social.",
+   "off": "Follow @receive on social."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Handles, tags and file names can be spell-checked like ordinary words."
+ },
+ {
+  "id": "repeated-terms",
+  "group": "voice",
+  "name": "Words you use more than once",
+  "description": "Leaves a made-up word alone when you use it again and capitalize it somewhere, since it is probably a name or a term.",
+  "example": {
+   "text": "I love trubish. Trubish is my favorite.",
+   "on": "I love trubish. Trubish is my favorite.",
+   "off": "I love rubbish. Trubish is my favorite."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "A name or term you use again and again can be changed into another word."
+ },
+ {
+  "id": "dropped-g",
+  "main": true,
+  "group": "voice",
+  "name": "Dialect endings",
+  "description": "Leaves words written the way you say them, like livin' and rushin', alone.",
+  "example": {
+   "text": "I'm tryin' my best.",
+   "on": "I'm tryin' my best.",
+   "off": "I'm trying' my best."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Words written the way you say them can be changed to the standard spelling."
+ },
+ {
+  "id": "quote-marks",
+  "group": "voice",
+  "name": "Quotation marks",
+  "description": "Never adds or removes a quotation mark, except a stray one at the end.",
+  "example": {
+   "text": "She said \"hello and left.",
+   "on": "She said \"hello and left.",
+   "off": "She said \"hello \" and left."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Quotation marks can be added or removed."
+ },
+ {
+  "id": "dialect",
+  "main": true,
+  "group": "voice",
+  "name": "Dialect and quoted speech",
+  "description": "In Thorough mode, leaves verb forms alone inside quotes and in sentences that read as dialect.",
+  "example": {
+   "text": "She said, \"Well, I'll be going and seeing if my mother wants an errand doing.\"",
+   "on": "She said, \"Well, I'll be going and seeing if my mother wants an errand doing.\"",
+   "off": "She said, \"Well, I'll be going and seeing if my mother wants an errand done.\"",
+   "tier": "thorough"
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Verb forms in dialogue and dialect can be corrected to standard English.",
+  "tip": "Only Thorough mode has this check.",
+  "cardTip": "Verb forms inside quotes and in dialect can be on purpose. Reject this if it is how the speaker talks."
+ },
+ {
+  "id": "references",
+  "main": true,
+  "group": "voice",
+  "name": "Reference lists",
+  "description": "Never checks anything from a line that just says References to the end of the text.",
+  "example": {
+   "text": "I read the report. Thanks.\n\nReferences\nSmith, J. (2020). Teh study of thing's.",
+   "on": "I read the report. Thanks.\n\nReferences\nSmith, J. (2020). Teh study of thing's.",
+   "off": "I read the report. Thanks.\n\nReferences\nSmith, J. (2020). The study of things."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Titles and names in a reference list can be changed."
+ },
+ {
+  "id": "change-limit",
+  "group": "voice",
+  "name": "Size limit for a fix",
+  "description": "Drops a suggestion that would rewrite more than about a third of a sentence.",
+  "example": {
+   "text": "Him no want eat that because is bad.",
+   "on": "Him no want eat that because is bad.",
+   "off": "He does not want to eat that because it is bad.",
+   "fed": "He does not want to eat that because it is bad.",
+   "isolate": [
+    "missing-words"
+   ]
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "A suggestion can rewrite most of a sentence."
+ },
+ {
+  "id": "ai-words",
+  "main": true,
+  "group": "voice",
+  "name": "AI-sounding words",
+  "description": "Never adds words that sound AI-written, such as delve, leverage or furthermore.",
+  "example": {
+   "text": "We need to leverge the data.",
+   "on": "We need to leverge the data.",
+   "off": "We need to leverage the data."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Suggestions can add words that sound AI-written."
+ },
+ {
+  "id": "formal-tone",
+  "main": true,
+  "group": "voice",
+  "name": "Casual tone",
+  "description": "Keeps contractions and casual words instead of making them formal.",
+  "example": {
+   "text": "I wanna go.",
+   "on": "I wanna go.",
+   "off": "I want to go.",
+   "fed": "I want to go."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Casual words and contractions can be made formal."
+ },
+ {
+  "id": "word-swaps",
+  "group": "voice",
+  "name": "Your own words",
+  "description": "Fixes your words without swapping one for a different word.",
+  "example": {
+   "text": "He speaks English very good.",
+   "on": "He speaks English very good.",
+   "off": "He speaks English very well."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "A suggestion can replace one of your words with a different word."
+ },
+ {
+  "id": "gate-cap",
+  "group": "voice",
+  "name": "Capitals only on sentences",
+  "description": "Gives the first word a capital only when the text reads as a sentence, not as a label or list item.",
+  "example": {
+   "text": "pizza\nI love it.",
+   "on": "pizza\nI love it.",
+   "off": "Pizza\nI love it."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Short labels and list items can get a capital letter."
+ },
+ {
+  "id": "gate-an",
+  "group": "voice",
+  "name": "A or an when unsure",
+  "description": "Leaves a or an alone before words people say both ways, like historic, or before an acronym or number.",
+  "example": {
+   "text": "It was a 8 hour trip.",
+   "on": "It was a 8 hour trip.",
+   "off": "It was an 8 hour trip."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "A and an can be switched before words like historic or 8."
+ },
+ {
+  "id": "gate-repeat",
+  "group": "voice",
+  "name": "Repeated words that can be right",
+  "description": "Removes a repeated word only when it is a small word like the or to, never one that can be right, like that that.",
+  "example": {
+   "text": "It is is a test.",
+   "on": "It is is a test.",
+   "off": "It is a test."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "Words that can be repeated on purpose, like is is, can be removed."
+ },
+ {
+  "id": "gate-comma",
+  "group": "voice",
+  "name": "Comma after however and similar",
+  "description": "Adds a comma after however, meanwhile and similar words only where one belongs.",
+  "example": {
+   "text": "Therefore hard work pays.",
+   "on": "Therefore hard work pays.",
+   "off": "Therefore, hard work pays."
+  },
+  "default": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ],
+  "off_note": "A comma can be added in sentences like However hard he tried."
+ }
+]

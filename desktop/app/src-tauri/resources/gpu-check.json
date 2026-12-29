@@ -1,0 +1,37 @@
+{
+  "_about": "What the graphics card check runs on the processor and on the card (gpu_check.rs). Everyday sentences with a mix of mistakes and a few that are fine; written for this check, none from any evaluation set. sentences: the grammar models (19 of 20 must give the same suggestions). passages: the 12B and the rewriters (9 of 10 must give the same suggestions after diffing).",
+  "sentences": [
+    "Me and my brother goes to the market every saturday.",
+    "She dont like it when people talk during the movie.",
+    "The report was finished yesterday, it still needs a review.",
+    "I have been waiting for you since two hours.",
+    "Their going to arrive late because of the storm.",
+    "We should of called before we drove all the way there.",
+    "The kids was playing in the garden until it got dark.",
+    "He bought a new laptop, a phone and, a pair of headphones.",
+    "Its a lovely day, so lets eat outside.",
+    "There is many reasons why the plan might fail.",
+    "I recieved your message but could not reply untill now.",
+    "The teacher gave us alot of homework over the weekend.",
+    "Who's coat is this lying on the sofa?",
+    "After the meeting ended everyone went home.",
+    "She has less friends than her sister, but she is happier.",
+    "The train leaves at noon, so we have plenty of time.",
+    "Neither of the answers are correct.",
+    "I like coffee more then tea, especially in the morning.",
+    "Please send me the file as soon as you can.",
+    "He run to the station but missed the last bus anyway."
+  ],
+  "passages": [
+    "My sister and me went to the lake last summer. We swam all afternoon and then cooked dinner on a small fire, which was wonderful.",
+    "The new library opens on monday. It has a quiet reading room, a childrens section and free wifi for everyone who visits.",
+    "I was suppose to finish the essay last night, but I fell asleep on the couch. Now I have to hand it in without checking it.",
+    "Our team have been working on the project for three months. We are close to finishing, and the results look promising so far.",
+    "He didn't know weather to laugh or cry when he saw the bill. The dinner had cost twice as much as they had planned.",
+    "If you want to join the club, you needs to sign the form and bring it to the front desk before friday.",
+    "The old bridge was closed after the flood. People now have to drive ten miles around, which makes the morning commute much longer.",
+    "Thank you for your email. I will look at the attached document tonight and get back to you tomorrow with my comments.",
+    "Between you and I, the restaurant was not that good. The service was slow, and the soup arrived cold.",
+    "We moved to the city five years ago. Since then we have made lots of friends, and we dont miss the village much."
+  ]
+}

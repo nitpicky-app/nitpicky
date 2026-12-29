@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nitpicky grammar demo</title>
+<meta name="description" content="Try Nitpicky's grammar models in your browser: Light, Standard and Thorough.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<a href="https://nitpicky-app.github.io/nitpicky/" target="_blank" rel="noopener" aria-label="Nitpicky's website" style="display:inline-block;color:inherit"><svg class="wordmark" aria-hidden="true"><use href="wordmark.svg#wordmark"/></svg></a>
+<h1>Try the grammar models</h1>
+<p class="lead">Write or paste some English. Mistakes get an underline, and you decide on each one.</p>
+
+<fieldset>
+<legend>Model</legend>
+<label class="model"><input type="radio" name="model" value="light" checked><b>Light</b><span>Quickest, 349 MB</span></label>
+<label class="model"><input type="radio" name="model" value="standard"><b>Standard</b><span>The app's default, 1.1 GB</span></label>
+<label class="model"><input type="radio" name="model" value="thorough"><b>Thorough</b><span>For essays, 1.9 GB</span></label>
+</fieldset>
+
+<div class="desk">
+<div class="sheet">
+<div class="write"><div class="marks" aria-hidden="true"></div><textarea aria-label="Your text" spellcheck="false" autocomplete="off" autocapitalize="off" maxlength="2000"></textarea></div>
+<div class="bar"><output role="status"></output><span class="count"></span><button type="button" class="clear">Clear</button></div>
+</div>
+<section class="side" aria-label="Suggestions">
+<header><h2>Suggestions</h2><button type="button" class="all" hidden>Accept all</button></header>
+<div class="get" hidden>
+<p class="note"></p>
+<button type="button" class="main fetch"></button>
+<progress max="1" hidden aria-label="Downloading the model"></progress>
+</div>
+<p class="none" hidden></p>
+<ul></ul>
+</section>
+</div>
+
+<div class="fine">
+<p>The model runs in your browser, on your own computer: your text isn't sent anywhere. The model's files are downloaded from Hugging Face once and kept in this site's storage; clearing the site's data removes them.</p>
+<p>The <a href="https://github.com/nitpicky-app/nitpicky" target="_blank" rel="noopener">Windows app and browser extension</a> are free, and check where you write. Models: <a href="https://huggingface.co/nitpicky-app/grammar-light" target="_blank" rel="noopener">Light</a>, <a href="https://huggingface.co/nitpicky-app/grammar-standard" target="_blank" rel="noopener">Standard</a> and <a href="https://huggingface.co/nitpicky-app/grammar-thorough" target="_blank" rel="noopener">Thorough</a>, for non-commercial use.</p>
+</div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const area = $("textarea"), marks = $(".marks"), list = $("ul"), status = $("output"), none = $(".none"), all = $(".all"), get = $(".get"), fetchIt = $(".fetch"), bar = $("progress");
+const EXAMPLE = "Me and Priya has been working on the festival since march, and their is still alot to do. The tents was suppose to arrive on friday but nobody knows were they are. I could of ordered them earlier, honestly.\n\nStill. Best team I've ever had.";
+const DISMISSED = new Set();
+let found = [], timer, engine, ready = false, asked = 0, name = "", size = 0;
+
+const key = (s) => `${s.old}\n${s.replacement}`;
+const say = (text, bad = false) => { status.textContent = text; status.classList.toggle("bad", bad); };
+
+function draw(state) {
+  const text = area.value;
+  area.style.height = "auto"; area.style.height = `${area.scrollHeight}px`;
+  $(".count").textContent = `${[...text].length.toLocaleString("en")} of 2,000`;
+  marks.textContent = "";
+  let at = 0;
+  found.forEach((s, i) => {
+    marks.append(text.slice(at, s.start));
+    const m = document.createElement("mark"); m.dataset.i = i;
+    // An insertion has no words of its own to underline: show it on the letter before.
+    const from = s.start === s.end ? Math.max(at, s.start - 1) : s.start;
+    if (from < s.start) { const last = marks.lastChild; last.textContent = last.textContent.slice(0, -1); }
+    m.textContent = text.slice(from, s.end); marks.append(m); at = s.end;
+  });
+  marks.append(`${text.slice(at)}\n`);
+  list.textContent = "";
+  found.forEach((s, i) => {
+    const li = document.createElement("li"), what = document.createElement("p"), why = document.createElement("p"), row = document.createElement("div");
+    // An insertion or a deletion is shown with the word beside it, or the card would say nothing.
+    const before = !s.old.trim() || !s.replacement.trim() ? (/\S+\s*$/.exec(text.slice(0, s.start)) || [""])[0] : "";
+    if (before) what.append(before);
+    if (s.old) { const del = document.createElement("del"); del.textContent = s.old; what.append(del, " "); }
+    if (s.replacement) { const ins = document.createElement("ins"); ins.textContent = s.replacement; what.append(ins); }
+    why.className = "why"; why.textContent = s.reason;
+    for (const [label, main, act] of [["Accept", true, () => accept([s])], ["Dismiss", false, () => { DISMISSED.add(key(s)); found = found.filter((f) => f !== s); draw("done"); next(i); }]]) {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (main) b.className = "main";
+      b.setAttribute("aria-label", `${label}: ${s.old || "nothing"} to ${s.replacement || "nothing"}`); b.onclick = () => { act(); if (main) next(i); }; row.append(b);
+    }
+    const light = (on) => marks.querySelector(`[data-i="${i}"]`)?.classList.toggle("on", on);
+    li.onmouseenter = li.onfocusin = () => light(true); li.onmouseleave = li.onfocusout = () => light(false);
+    li.append(what, why, row); list.append(li);
+  });
+  all.hidden = found.length < 2;
+  none.hidden = found.length > 0 || state === "wait" || !ready;
+  none.textContent = text.trim() ? (state === "done" ? "Nothing to fix here." : "") : "Your suggestions will be here.";
+}
+const next = (i) => (list.children[Math.min(i, list.children.length - 1)]?.querySelector("button") ?? area).focus({ preventScroll: true });
+
+function accept(some) {
+  let text = area.value;
+  for (const s of [...some].sort((a, b) => b.start - a.start)) {
+    text = text.slice(0, s.start) + s.replacement + text.slice(s.end);
+    const by = s.replacement.length - (s.end - s.start);
+    found = found.filter((f) => f !== s);
+    for (const f of found) if (f.start >= s.end) { f.start += by; f.end += by; }
+  }
+  area.value = text; draw("wait"); check(); // the rest may read differently now
+}
+
+const megabytes = (n) => (n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`);
+
+// One worker per model: a new choice ends the old one and frees its memory.
+function start() {
+  engine?.terminate();
+  const model = $("[name=model]:checked").value;
+  name = model[0].toUpperCase() + model.slice(1);
+  ready = false; found = []; say(""); get.hidden = bar.hidden = true; draw("wait");
+  engine = new Worker(`grammar-worker.js?model=${model}`);
+  engine.onerror = () => broken("This browser couldn't start the model.");
+  engine.onmessage = ({ data }) => {
+    if (data.missing !== undefined) {
+      size = data.missing;
+      if (!size) return open();
+      get.hidden = fetchIt.hidden = false; fetchIt.textContent = `Download ${name} (${megabytes(size)})`;
+      $(".get .note").textContent = `${name} runs in your browser, so it is downloaded first. This happens once.`;
+    } else if (data.got !== undefined) {
+      if (data.got >= size) { say(`Starting ${name}…`); bar.removeAttribute("value"); }
+      else { bar.value = data.got / size; say(`${megabytes(data.got)} of ${megabytes(size)}`); }
+    } else if (data.ready) { ready = true; get.hidden = true; check(); }
+    else if (data.error) broken(data.error);
+    else if (data.id === asked) answer(data);
+  };
+}
+function open() { get.hidden = bar.hidden = false; fetchIt.hidden = true; bar.removeAttribute("value"); $(".get .note").textContent = ""; say(`Starting ${name}…`); engine.postMessage({ load: true }); }
+function broken(words) { say(words, true); get.hidden = fetchIt.hidden = false; bar.hidden = true; fetchIt.textContent = "Try again"; $(".get .note").textContent = ""; engine.terminate(); engine = null; }
+
+function check() {
+  clearTimeout(timer);
+  const text = area.value;
+  asked++;
+  if (!ready) return draw("wait");
+  if (!text.trim()) { found = []; say(""); return draw(); }
+  say("Checking…");
+  engine.postMessage({ id: asked, text });
+}
+function answer({ suggestions, partial, failed }) {
+  if (failed) return say("The check failed. Try again.", true);
+  const text = area.value;
+  found = suggestions.map((s) => ({ ...s, old: text.slice(s.start, s.end) })).filter((s) => !DISMISSED.has(key(s))).sort((a, b) => a.start - b.start);
+  say(`${name}: ${found.length === 0 ? "no suggestions" : found.length === 1 ? "1 suggestion" : `${found.length} suggestions`}${partial ? ", one sentence was too long to check fully" : ""}`);
+  draw("done");
+}
+
+fetchIt.onclick = () => { if (engine) open(); else start(); };
+area.oninput = () => { found = []; draw("wait"); clearTimeout(timer); if (ready) { asked++; say(""); timer = setTimeout(check, 500); } };
+area.onclick = () => { const i = found.findIndex((s) => area.selectionStart >= s.start && area.selectionStart <= s.end); if (i >= 0 && area.selectionStart === area.selectionEnd) list.children[i].scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" }); };
+document.querySelectorAll("[name=model]").forEach((r) => (r.onchange = start));
+all.onclick = () => { accept(found); area.focus(); };
+$(".clear").onclick = () => { area.value = ""; area.focus(); check(); };
+addEventListener("resize", () => draw("done"));
+area.value = EXAMPLE; start();
+document.fonts?.ready.then(() => { area.style.height = "auto"; area.style.height = `${area.scrollHeight}px`; });
+</script>
+</body>
+</html>

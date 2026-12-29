@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>B2 speed</title>
+<!-- Can a small LLM correct a sentence in Chrome on WebGPU, and how fast? Base models from onnx-community (speed
+     doesn't depend on fine-tuning). Opened by run.mjs with ?model=<repo>; writes one line to #results. -->
+<pre id="results"></pre>
+<script type="module">
+import { env, pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
+
+const query = new URLSearchParams(location.search), id = query.get("model");
+// ?local=1: the model from run.mjs's /models/ (data/models/b2), weights in a separate .onnx_data file, as our own export would be
+const local = query.get("local") === "1";
+if (local) { env.allowRemoteModels = false; env.allowLocalModels = true; env.localModelPath = "/models/"; }
+const show = (s) => { document.getElementById("results").textContent = s; };
+// 16-word sentences, as the desktop timing used; a fixed 25-token answer so every model writes the same amount.
+const SENTENCES = [
+  "My friend and me goes to the market every weekend because the vegetables there is very fresh.",
+  "She have been working in this company since three years and she never take a holiday.",
+  "When I arrived to the station the train already left so I had to wait one more hour.",
+  "The informations in this report was not enough to make a decision about the new project yesterday.",
+  "If he would have studied more he would passed the exam without any problems last month at school.",
+];
+const prompt = (s) => `Fix grammatical errors in this sentence: ${s}\nCorrected:`;
+const ask = { max_new_tokens: 25, min_new_tokens: 25, do_sample: false };
+try {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) throw new Error("no WebGPU adapter");
+  const gpu = `${adapter.info?.vendor || "?"} ${adapter.info?.architecture || ""}`.trim();
+  const t0 = performance.now();
+  const gen = await pipeline("text-generation", id, { device: "webgpu", dtype: "q4f16", ...(local ? { use_external_data_format: true } : {}) });
+  const load = (performance.now() - t0) / 1000;
+  await gen(prompt(SENTENCES[0]), ask);  // warm-up: shader compilation, not timed
+  const times = [];
+  for (const s of SENTENCES) {
+    const t = performance.now();
+    await gen(prompt(s), ask);
+    times.push((performance.now() - t) / 1000);
+  }
+  times.sort((a, b) => a - b);
+  show(`${id}: ${gpu}; load ${load.toFixed(0)} s; per sentence median ${times[2].toFixed(2)} s (min ${times[0].toFixed(2)}, max ${times[4].toFixed(2)})`);
+} catch (e) {
+  show(`FAILED ${id}: ${e.message}`);
+}
+</script>

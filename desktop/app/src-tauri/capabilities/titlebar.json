@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "titlebar",
+  "description": "The normal windows' own title bar (TitleBar.svelte): dragging (a double-click maximizes), minimize and close.",
+  "windows": ["welcome"],
+  "permissions": ["core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize", "core:window:allow-minimize", "core:window:allow-close"]
+}

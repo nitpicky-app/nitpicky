@@ -1,0 +1,47 @@
+[package]
+name = "nitpicky-setup"
+version = "0.1.0"
+edition = "2021"
+description = "Nitpicky's setup window: installs, updates and uninstalls the desktop app (see desktop/README.md)."
+
+# Its own workspace: the app's workspace (desktop/Cargo.toml) stays as it is, and building the setup never locks its target folder.
+# Cargo.lock started as a copy of desktop/Cargo.lock, so tauri and windows are the same pinned versions.
+[workspace]
+
+[lib]
+name = "nitpicky_setup"
+
+[features]
+# Set by `tauri build`-style release builds (scripts/build-setup.mjs): pages from the exe, not a dev server.
+custom-protocol = ["tauri/custom-protocol"]
+# A build for the tests only (never shipped): --test-root <dir> puts every file and registry entry of the install under a test name.
+test-product = []
+
+[build-dependencies]
+tauri-build = { version = "=2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.7", features = [] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+winreg = "0.55"
+zip = { version = "2", default-features = false, features = ["zstd"] }
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+    "Win32_System_Ole",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Storage_FileSystem",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

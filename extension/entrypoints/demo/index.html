@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en" data-theme="light">  <!-- a light website, whatever the system theme; ?dark repaints it dark -->
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Try Nitpicky</title>
+  <!-- A stand-in website for trying the checker and for selftest.js: the in-page UI runs here as it does on any site. -->
+  <link rel="stylesheet" href="../../styles/tokens.css">
+  <link rel="stylesheet" href="/content.css">
+  <style>
+    body { max-width: 680px; margin: var(--space-6) auto; padding: 0 var(--space-4-5); font: 16px/1.5 Georgia, serif; color: var(--ink); background: var(--page); }
+    h1 { font-size: 24px; margin: 0 0 var(--space-3); }
+    h1 + p, [contenteditable] p { margin: 0; }
+    h2 { margin: var(--space-6) 0 var(--space-2); font-size: 16px; }
+    textarea, [contenteditable] { display: block; box-sizing: border-box; width: 100%; min-height: 130px; padding: var(--space-4-5); border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; }
+    .scrolling { height: 110px; min-height: 0; }
+  </style>
+</head>
+<body>
+  <h1>Try Nitpicky</h1>
+  <p>Click into a box. Underlines appear after a short pause. Click one to see the suggestion, or select at least three words to rewrite them.</p>
+
+  <h2>Plain text box</h2>
+  <textarea id="plain">I definately want to go, but their is a problem. I could of asked earlier in order to save time. And honestly? Not my best idea. She go home at this point in time because i dont recieve teh the invite.</textarea>
+
+  <h2>Rich text editor</h2>
+  <div id="rich" contenteditable="true"><p>We cant <b>seperate</b> the work due to the fact that it occured alot last year.</p></div>
+
+  <h2>Scrolling text box</h2>
+  <textarea id="scrolling" class="scrolling">Line one is fine.
+Line two is fine.
+Line three is fine.
+Line four is fine.
+Line five is fine.
+Line six is fine.
+Line seven has a problem and it doesnt look right.
+Line eight is fine.</textarea>
+
+  <!-- demo.html?rulesync: chrome.storage stands in, so the page's settings can change while it runs (selftest.js). -->
+  <script src="/test-hook.js" data-test="rules-stub.js" data-search="?rulesync"></script>
+  <!-- demo.html?memory, then ?memory&again after the reload: the dictionary and the dismissals are kept in storage (selftest.js). -->
+  <script src="/test-hook.js" data-test="memory-stub.js" data-search="?memory"></script>
+  <script src="/test-hook.js" data-test="memory-stub.js" data-search="?memory&again"></script>
+  <!-- demo.html?neverbox, then ?neverbox&again after the reload: "Never check this box" lasts across a reload (selftest.js). -->
+  <script src="/test-hook.js" data-test="memory-stub.js" data-search="?neverbox"></script>
+  <script src="/test-hook.js" data-test="memory-stub.js" data-search="?neverbox&again"></script>
+  <!-- demo.html?keys: the accept shortcut, wrapped underlines and the Report view, with a stand-in for storage so a change of setting reaches the page (selftest.js). -->
+  <script src="/test-hook.js" data-test="memory-stub.js" data-search="?keys"></script>
+  <!-- demo.html?dictation: the pill's mic and the dictation states, with stand-ins for storage and for the service worker (no microphone, no model; dictation-test.js). -->
+  <script src="/test-hook.js" data-test="memory-stub.js" data-search="?dictation"></script>
+  <script src="/test-hook.js" data-test="dictation-test.js" data-search="?dictation"></script>
+  <!-- demo.html?feedback: opt-in sharing, what the page hands the service worker (stand-in for chrome.runtime; nothing is sent anywhere). -->
+  <script src="/test-hook.js" data-test="memory-stub.js" data-search="?feedback"></script>
+  <!-- The content script's files, in its order (wxt.config.ts). -->
+  <script src="/icons.js"></script>
+  <script src="/test-engine.js"></script>
+  <script src="/ai-tells.js"></script>
+  <script src="/rules.js"></script>
+  <script src="/memory.js"></script>
+  <script src="/rules-new.js"></script>
+  <script src="/model-catalog.js"></script>
+  <script src="/writing-tools.js"></script>
+  <script src="/llm-engine.js"></script>
+  <script src="/ui-strings.js"></script>
+  <script src="/feedback.js"></script>
+  <script src="/dictation-cleanup.js"></script>
+  <script src="/dictation-route.js"></script>
+  <script src="/content.js"></script>
+  <!-- Any query (?test, ?shot=fix, ?prefs&theme=dark, ?dark) runs selftest.js, after the page and the checker are in place. -->
+  <script src="/test-hook.js" data-test="selftest.js" data-any-search></script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+/* Motion (spec: Motion). Every animation answers something the user did, plus the setup page's one entrance. Only pending work repeats.
+   Under reduced motion all of it is off and every state change still shows, instantly. */
+:root {
+  --ease-out: cubic-bezier(.2, .9, .3, 1);
+  --ease-spring: cubic-bezier(.2, .9, .25, 1.15);
+  --t-press: 120ms;
+  --t-close: 150ms;
+  --t-open: 200ms;
+  --t-draw: 250ms;
+  --t-tab: 240ms;
+  --t-count: 300ms;
+  --t-unfold: 380ms;
+  --t-fold: 220ms;
+  --t-sweep: 700ms;
+}
+
+/* An underline drawing in from the left, after a check finishes. */
+@keyframes draw { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+/* A card growing out of its underline (set transform-origin to the underline's side). */
+@keyframes grow { from { opacity: 0; transform: scale(.92) translateY(-6px); } to { opacity: 1; transform: none; } }
+/* And shrinking back into it. */
+@keyframes shrink { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(.94) translateY(-4px); } }
+/* The green settle under an accepted fix, fading out. */
+@keyframes settle { 0% { background-color: var(--accepted); } 70% { background-color: var(--accepted); } 100% { background-color: transparent; } }
+/* The butter swash sweeping in behind a number (the setup entrance). */
+@keyframes sweep { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+.m-draw { transform-origin: left; animation: draw var(--t-draw) var(--ease-out) both; }
+.m-grow { animation: grow var(--t-open) var(--ease-spring) both; }
+.m-shrink { animation: shrink var(--t-close) var(--ease-out) both; }
+.m-settle { animation: settle 1.5s linear both; }
+.m-sweep { transform-origin: left; animation: sweep var(--t-sweep) var(--ease-out) both; }
+
+/* Pending work: a small ring after the label (no more line sliding back and forth). Faint while starting,
+   full once work is under way (an icon-only button centres it on its icon). In reduced motion it stays put. */
+[data-activity] { position: relative; }
+[data-activity]::after {
+  content: "";
+  display: inline-block;
+  width: .8em;
+  height: .8em;
+  margin-inline-start: .45em;
+  vertical-align: -.1em;
+  box-sizing: border-box;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: .45;
+  animation: activity-spin .8s linear infinite;
+}
+[data-activity="working"]::after { opacity: 1; }
+@keyframes activity-spin { to { transform: rotate(1turn); } }
+
+:where(button, a, [role="button"], [role="radio"]):active:not(:disabled) { filter: brightness(.85); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

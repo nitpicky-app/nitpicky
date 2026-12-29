@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>speech bench</title>
+<pre id="log"></pre><pre id="results"></pre>
+<script src="/speech-engine.js"></script>
+<script type="module">
+// Times the in-browser Nano (speech-engine.js) on clips. Run by extension/tests/speech-bench.mjs; not part of the extension.
+// ?backend=wasm|webgpu & threads=N & clips=a.wav,b.wav
+const q = new URLSearchParams(location.search), backend = q.get("backend") || "wasm", threads = Number(q.get("threads") || 4);
+const log = (m) => { document.getElementById("log").textContent += m + "\n"; };
+const out = { backend, threads, crossOriginIsolated, hardwareConcurrency: navigator.hardwareConcurrency, webgpu: !!navigator.gpu };
+try {
+  const ort = await import(backend === "webgpu" ? "/__ortgpu/ort.webgpu.min.mjs" : "/grammar/ort.wasm.min.mjs");
+  ort.env.wasm.wasmPaths = backend === "webgpu" ? "/__ortgpu/" : "/grammar/";
+  ort.env.wasm.numThreads = threads;
+  const get = async (name) => new Uint8Array(await (await fetch(`/__model/${name}`)).arrayBuffer());
+  let t0 = performance.now();
+  const [encoder, decoder, vocab] = await Promise.all([get("encoder.int8.onnx"), get("decoder.int8.onnx"), fetch("/__model/vocab.txt").then((r) => r.text())]);
+  out.downloadSeconds = (performance.now() - t0) / 1000;
+  t0 = performance.now();
+  const nano = await NitpickySpeech.create({ ort, encoder, decoder, vocab, executionProviders: backend === "webgpu" ? ["webgpu", "wasm"] : ["wasm"] });
+  out.loadSeconds = (performance.now() - t0) / 1000;
+  const expected = await (await fetch("/__clips/expected-cohere-nano.json")).json();
+  const names = q.get("clips").split(",");
+  out.clips = [];
+  for (const name of names) {
+    const bytes = await (await fetch(`/__clips/${name}.wav`)).arrayBuffer(), pcm = Float32Array.from(new Int16Array(bytes, 44), (x) => x / 32768);
+    for (let run = 0; run < Number(q.get("runs") || 2); run++) {
+      t0 = performance.now();
+      const text = await nano.transcribe(pcm);
+      const seconds = (performance.now() - t0) / 1000, audio = pcm.length / 16000;
+      out.clips.push({ name, audio: +audio.toFixed(2), seconds: +seconds.toFixed(2), per10s: +(seconds / audio * 10).toFixed(2), same: text === expected[name], text: run === 0 && text !== expected[name] ? text : undefined });
+      log(`${name} run ${run} ${audio.toFixed(1)} s audio, ${seconds.toFixed(2)} s`);
+    }
+  }
+} catch (error) { out.error = String(error?.stack || error); }
+document.getElementById("results").textContent = JSON.stringify(out);
+</script>

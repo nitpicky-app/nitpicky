@@ -1,0 +1,14 @@
+/* Underlines inside rich editors (textareas get them from the mirror in content.js). They style text without changing the
+   page's own HTML. Errors are wavy red and suggestions dashed amber, told apart by shape as well as colour; a dark field
+   gets the "-dark" set, in the brighter values of styles/tokens.css. */
+::highlight(nitpicky-fix) { text-decoration: underline wavy #c8384a 1.5px; text-underline-offset: 3px; }
+::highlight(nitpicky-fix-dark) { text-decoration: underline wavy #e8687a 1.5px; text-underline-offset: 3px; }
+::highlight(nitpicky-clarity) { text-decoration: underline dashed #c99a1f 2px; text-underline-offset: 3px; }
+::highlight(nitpicky-clarity-dark) { text-decoration: underline dashed #e0b54a 2px; text-underline-offset: 3px; }
+
+/* The green settle under an accepted fix. Highlights can't animate, so it simply shows, then goes. */
+::highlight(nitpicky-flash) { background-color: rgba(84, 160, 106, .28); }
+::highlight(nitpicky-flash-dark) { background-color: rgba(110, 190, 130, .3); }
+
+/* The text of the suggestion being looked at in the summary's list. */
+::highlight(nitpicky-focus) { background-color: rgba(200, 56, 74, .22); }

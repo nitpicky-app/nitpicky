@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Nitpicky Setup",
+  "version": "0.1.0",
+  "identifier": "org.nitpicky.setup",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "connect-src": "'self' ipc: http://ipc.localhost"
+      }
+    }
+  },
+  "bundle": {
+    "active": false,
+    "publisher": "Nitpicky",
+    "shortDescription": "Setup for Nitpicky, a grammar checker that keeps your voice.",
+    "icon": ["../../app/src-tauri/icons/icon.ico"]
+  }
+}

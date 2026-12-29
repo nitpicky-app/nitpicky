@@ -1,0 +1,19 @@
+<!-- A synthetic stand-in for the Google Docs editor, written for these tests (no real document). It has the parts the Docs reader looks for:
+     the editor, pages of an SVG with a rect per run of text (its words in aria-label, its place in data-r="left,top,width,height"),
+     the text-event iframe, and the hidden node the page-world bridge fills. A third paragraph is in the text but not drawn (off screen). -->
+<div class="kix-appview-editor">
+  <div class="kix-page-paginated"><svg>
+    <g role="paragraph">
+      <rect aria-label="Their going to the" data-font-css="11pt Arial" data-r="100,100,180,16"></rect>
+      <rect aria-label=" store tomorow." data-font-css="11pt Arial" data-r="280,100,100,16"></rect>
+    </g>
+    <g role="paragraph">
+      <rect aria-label="A second paragraph is fine." data-r="100,140,260,16"></rect>
+    </g>
+    <g role="paragraph">
+      <rect aria-label="Yes." data-r="100,180,40,16"></rect>
+    </g>
+  </svg></div>
+</div>
+<iframe class="docs-texteventtarget-iframe"></iframe>
+<div id="nitpicky-gdocs-bridge" aria-hidden="true"></div>

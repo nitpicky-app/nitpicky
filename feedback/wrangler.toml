@@ -1,0 +1,14 @@
+# The opt-in feedback service. Deploy: npm run deploy (after `wrangler d1 create nitpicky-feedback`, its id below,
+# `wrangler d1 execute nitpicky-feedback --remote --file schema.sql` and `wrangler secret put SALT`).
+name = "nitpicky-feedback"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nitpicky-feedback"
+database_id = "2f6de654-ac9f-4d05-a904-2f075105a755"
+
+[triggers]
+crons = ["17 * * * *"]

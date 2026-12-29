@@ -1,0 +1,15 @@
+@import "../../../extension/styles/scrollbars.css";
+
+/* Nothing here ever moves as a whole (a touchpad's elastic overscroll dragged the whole page, title bar included,
+   out of the window). The page never scrolls; only the one scroller does (Settings' and Welcome's <main>, the panel's card), and
+   only vertically: each sets `overflow: hidden auto`. `none` also stops a scroll that reaches its end from chaining to the page. */
+html,
+body,
+main,
+.panel {
+  overscroll-behavior: none;
+}
+html,
+body {
+  overflow: hidden;
+}

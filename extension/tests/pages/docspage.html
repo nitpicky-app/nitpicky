@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>A stand-in for Google Docs</title>
+  <!-- A Google Docs page as the extension sees it (docs-test.js): the drawn page with a rect per run of text, the text box in an iframe, and Docs' own
+       text hook. The real bridge, layout reader, adapter and content script run on it. -->
+  <link rel="stylesheet" href="/content.css">
+</head>
+<body style="margin:0">
+  <div class="kix-appview-editor" style="position:relative;height:600px;overflow:auto">
+    <div class="kix-page-paginated"><svg width="700" height="1400">
+      <g role="paragraph"><rect aria-label="I am utilizing a pen in order to write." data-font-css="11pt Arial" x="100" y="100" width="280" height="16"></rect></g>
+      <g role="paragraph"><rect aria-label="A second paragraph is fine." data-font-css="11pt Arial" x="100" y="140" width="260" height="16"></rect></g>
+      <g role="paragraph"><rect aria-label="The same line twice." data-font-css="11pt Arial" x="100" y="180" width="200" height="16"></rect></g>
+      <g role="paragraph"><rect aria-label="The same line twice." data-font-css="11pt Arial" x="100" y="220" width="200" height="16"></rect></g>
+    </svg></div>
+  </div>
+  <iframe class="docs-texteventtarget-iframe" style="width:10px;height:10px"></iframe>
+  <script src="/icons.js"></script>
+  <script src="/test-engine.js"></script>
+  <script src="/ai-tells.js"></script>
+  <script src="/rules.js"></script>
+  <script src="/memory.js"></script>
+  <script src="/rules-new.js"></script>
+  <script src="/model-catalog.js"></script>
+  <script src="/writing-tools.js"></script>
+  <script src="/llm-engine.js"></script>
+  <script src="/ui-strings.js"></script>
+  <script src="/dictation-cleanup.js"></script>
+  <script src="/dictation-route.js"></script>
+  <script src="/docs-test.js"></script>
+</body>
+</html>

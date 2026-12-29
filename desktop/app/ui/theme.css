@@ -1,0 +1,7 @@
+/* The Light theme of the dark-card windows (the suggestion card, the panel, the word card): the extension's own light palette (tokens.css),
+   in which the card is the cream surface with ink type. Dark keeps tokens.css' dark card. */
+:root[data-theme="light"] {
+  --card: var(--surface);
+  --card-ink: var(--ink);
+  --card-line: var(--line);
+}

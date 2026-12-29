@@ -1,0 +1,35 @@
+{
+ "sentences": 200,
+ "ums": {
+  "right": 60,
+  "of": 62,
+  "unseen": [
+   30,
+   32
+  ]
+ },
+ "doubled": {
+  "right": 38,
+  "of": 45,
+  "unseen": [
+   16,
+   21
+  ]
+ },
+ "corrections": {
+  "right": 28,
+  "of": 34,
+  "unseen": [
+   14,
+   17
+  ]
+ },
+ "untouched": {
+  "right": 50,
+  "of": 50,
+  "unseen": [
+   25,
+   25
+  ]
+ }
+}
