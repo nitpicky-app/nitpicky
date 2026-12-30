@@ -34,6 +34,7 @@ globalThis.NitpickyLLM = (() => {
     Capitalization: ["This capitalization looks off.", "grammar"],
     Punctuation: ["This punctuation looks off.", "punctuation"],
     "Missing word": ["A word looks missing here.", "grammar"],
+    "Word order": ["These words go in another order.", "grammar"],
     "Extra word": ["This word looks extra.", "grammar"],
     "Spelling or word form": ["The spelling or form of this word looks off.", "grammar"],
     "Word choice": ["A different word may fit better here.", "grammar"],
@@ -98,6 +99,7 @@ globalThis.NitpickyLLM = (() => {
     const ow = words(o.toLowerCase()), nw = words(n.toLowerCase());
     if (ow.length < nw.length && (startsWith(nw, ow) || endsWith(nw, ow))) return "Missing word";
     if (nw.length < ow.length && (startsWith(ow, nw) || endsWith(ow, nw))) return "Extra word";
+    if ([...ow].sort().join(" ") === [...nw].sort().join(" ")) return "Word order";
     return similarity(o.toLowerCase(), n.toLowerCase()) >= 0.6 ? "Spelling or word form" : "Word choice";
   }
 
@@ -486,18 +488,31 @@ globalThis.NitpickyLLM = (() => {
         && (RESPELLS.includes(e.rule) || !movesTense(src, e.start, e.end, e.replacement));
     };
     // side-by-side fixes that don't pass together are judged one by one: one risky word doesn't cost the typos beside it their fixes
-    return spanEdits(src, out, true).map(ruled).reduce((list, e) => moved(src, list, e), []).flatMap((e) => passes(e) ? [e] : wordByWord(src, e).map(ruled).filter(passes));
+    return joined(src, joined(src, spanEdits(src, out, true).map(ruled), moved).flatMap((e) => passes(e) ? [e] : wordByWord(src, e).map(ruled).filter(passes)), swapped);
   }
 
-  // `e` after `list`; a word the table moved ("explain me this" -> "explain this to me") is one fix, not one half that takes it away and one that puts it back.
-  function moved(src, list, e) {
-    const last = list.at(-1), has = (x, words) => ` ${x.replacement.toLowerCase()} `.includes(` ${words.toLowerCase()} `);
+  // A word the table moved ("explain me this" -> "explain this to me") is one fix, not one half that takes it away and one that puts it back.
+  function moved(src, last, e) {
+    const has = (x, words) => ` ${x.replacement.toLowerCase()} `.includes(` ${words.toLowerCase()} `);
     const gone = (x) => !x.replacement.trim() && x.end > x.start ? src.slice(x.start, x.end).trim() : null;
-    if (last?.rule !== "phrases" || e.rule !== "phrases" || !((gone(e) !== null && has(last, gone(e))) || (gone(last) !== null && has(e, gone(last))))) return [...list, e];
+    return last.rule === "phrases" && e.rule === "phrases" && ((gone(e) !== null && has(last, gone(e))) || (gone(last) !== null && has(e, gone(last))));
+  }
+  // So are two words that changed places ("Me and Priya" -> "Priya and I", "where is he" -> "where he is"): either half alone says one of them twice.
+  const SUBJECT = new Map([["me", "i"], ["him", "he"], ["her", "she"], ["us", "we"], ["them", "they"]]);
+  function swapped(src, last, e) {
+    const spaced = (text) => text.toLowerCase().split(/\s+/).filter(Boolean), named = (text) => spaced(text).map((w) => SUBJECT.get(w) ?? w);
+    const old = (x) => named(src.slice(x.start, x.end));
+    const crossed = (a, b) => named(a.replacement).some((w) => old(b).includes(w) && !named(b.replacement).includes(w) && !old(a).includes(w));
+    return last.rule !== "soundalike" && e.rule !== "soundalike" && spaced(src.slice(last.end, e.start)).length <= 2 && (crossed(last, e) || crossed(e, last));
+  }
+  // `edits` with each one that is `together` with the one before it made one edit.
+  const joined = (src, edits, together) => edits.reduce((list, e) => {
+    const last = list.at(-1);
+    if (!last || !together(src, last, e)) return [...list, e];
     let replacement = last.replacement + src.slice(last.end, e.start) + e.replacement, end = e.end;
     if (replacement.endsWith(" ") && src[end - 1] === " ") { replacement = replacement.slice(0, -1); end--; }
     return [...list.slice(0, -1), { ...last, end, replacement, reason: reason(src.slice(last.start, end), replacement) }];
-  }
+  }, []);
 
   // An edit of several words into as many, as one edit per changed word; none if it isn't one.
   // The words of an edit beside their replacements ("recieves everyday" -> "receives every day": a word may split in two, or two may join); none if they don't pair up.

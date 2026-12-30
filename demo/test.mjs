@@ -56,7 +56,7 @@ try {
         }
       }
     });
-    await check("Accept changes the text", async () => { const n = await count(); await press("Accept"); await done("Thorough"); assert.match(await value(), /^Me and Priya have been/); assert.equal(await count(), n - 1); });
+    await check("Accept changes the text", async () => { const n = await count(); await press("Accept"); await done("Thorough"); assert.match(await value(), /^Priya and I have been/); assert.equal(await count(), n - 1); });
     await check("Dismiss leaves the text and the suggestion stays away", async () => { const before = await value(), n = await count(); await press("Dismiss"); assert.equal(await count(), n - 1); await page.eval("check()"); await done("Thorough"); assert.equal(await value(), before); assert.equal(await count(), n - 1); });
     await check("Accept all", async () => { await page.click("Accept all"); await done("Thorough"); assert.equal(await count(), 0); assert.match(await page.text(), /Nothing to fix here/); await shot("2-accepted"); });
     await check("words after an emoji are the right ones", async () => { await type("The party 🎉🎉 was fun. She go to school every day."); await done("Thorough"); await press("Accept"); await done("Thorough"); assert.equal(await value(), "The party 🎉🎉 was fun. She goes to school every day."); });

@@ -258,6 +258,10 @@ assert.strictEqual(tools.referenceAddition(`Text.\n\nReferences\n${tools.citatio
   p.step("Please revert back to me", "spelling");
   p.step("Please revert to me", "phrases");  // the table's fix took in the spelling fix
   assert.deepStrictEqual(p.owners(), [[7, 18, "phrases"]]);
+  for (const [src, hyp, end, want] of [["Me and Priya has been late.", "Priya and I have been late.", 16, "Priya and I have"], ["Me and him went out.", "He and I went out.", 10, "He and I"]])
+    assert.deepStrictEqual(llm.suggestions(src, hyp, undefined, [[0, end, "phrases"]]).map((e) => [e.start, e.end, e.replacement]), [[0, end, want]], "two words that changed places are one fix");
+  assert.strictEqual(llm.suggestions("Him and me was late.", "He and I were late.", undefined, [[0, 14, "phrases"]]).length, 2, "words that stay in their places are fixes of their own");
+  assert.deepStrictEqual(llm.suggestions("I don't know where is he.", "I don't know where he is.").map((e) => [e.start, e.end, e.replacement, e.reason]), [[13, 24, "where he is", "Word order"]]);
   const u = new Trace("I dont know hes here  now");
   u.edits([{ start: 2, end: 6, replacement: "don't", rule: "contractions" }, { start: 12, end: 15, replacement: "he's", rule: "contractions" }]);
   u.step("I don't know he's here now");  // the doubled space goes: nobody's rule

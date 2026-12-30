@@ -40,10 +40,11 @@ throughout till to told too took toward towards under understand understood unle
 we wear went were weren't what when where whereas whether which while who whom whose why will win with within \
 without won won't wore would wouldn't write written wrote yet you your yours yourself";
 
-const DESCRIPTIONS: [(&str, &str, &str); 6] = [
+const DESCRIPTIONS: [(&str, &str, &str); 7] = [
     ("Capitalization", "This capitalization looks off.", "grammar"),
     ("Punctuation", "This punctuation looks off.", "punctuation"),
     ("Missing word", "A word looks missing here.", "grammar"),
+    ("Word order", "These words go in another order.", "grammar"),
     ("Extra word", "This word looks extra.", "grammar"),
     ("Spelling or word form", "The spelling or form of this word looks off.", "grammar"),
     ("Word choice", "A different word may fit better here.", "grammar"),
@@ -205,6 +206,12 @@ fn reason(old: &str, next: &str) -> &'static str {
     }
     if nw.len() < ow.len() && (starts(&ow, &nw) || ends(&ow, &nw)) {
         return "Extra word";
+    }
+    let (mut a, mut b) = (ow.clone(), nw.clone());
+    a.sort_unstable();
+    b.sort_unstable();
+    if a == b {
+        return "Word order";
     }
     if similarity(&lo, &ln) >= 0.6 { "Spelling or word form" } else { "Word choice" }
 }
@@ -561,27 +568,46 @@ fn filtered(src: &str, out: &str, py: bool, sw: &Sw, owners: &[crate::provenance
                     || !crate::tense::moves_tense(src, &slice(src, 0, e.start), &old, &e.replacement, &slice(src, e.end, usize::MAX)))
     };
     // side-by-side fixes that don't pass together are judged one by one: one risky word doesn't cost the typos beside it their fixes
-    diff_edits(src, out, true).into_iter().map(ruled)
-        .fold(Vec::new(), |out, e| moved(src, out, e)).into_iter()
-        .flat_map(|e| if passes(&e) { vec![e] } else { word_by_word(src, &e).into_iter().map(ruled).filter(passes).collect() })
-        .collect()
+    let edits = joined(src, diff_edits(src, out, true).into_iter().map(ruled), moved);
+    joined(src, edits.into_iter().flat_map(|e| if passes(&e) { vec![e] } else { word_by_word(src, &e).into_iter().map(ruled).filter(passes).collect() }), swapped)
 }
 
-/// `e` after `out`; a word the table moved ("explain me this" -> "explain this to me") is one fix, not one half that takes it away and one that puts it back.
-fn moved(src: &str, mut out: Vec<Suggestion>, e: Suggestion) -> Vec<Suggestion> {
+/// A word the table moved ("explain me this" -> "explain this to me") is one fix, not one half that takes it away and one that puts it back.
+fn moved(src: &str, last: &Suggestion, e: &Suggestion) -> bool {
     let phrase = |e: &Suggestion| e.rule.as_deref() == Some("phrases");
     let has = |e: &Suggestion, words: &str| format!(" {} ", e.replacement.to_lowercase()).contains(&format!(" {} ", words.to_lowercase()));
     let gone = |e: &Suggestion| (e.replacement.trim().is_empty() && e.end > e.start).then(|| slice(src, e.start, e.end).trim().to_string());
-    match out.last_mut() {
-        Some(last) if phrase(last) && phrase(&e) && (gone(&e).is_some_and(|w| has(last, &w)) || gone(last).is_some_and(|w| has(&e, &w))) => {
-            last.replacement += &(slice(src, last.end, e.start) + &e.replacement);
-            last.end = e.end;
-            if last.replacement.ends_with(' ') && slice(src, last.end - 1, last.end) == " " {
-                last.replacement.pop();
-                last.end -= 1;
+    phrase(last) && phrase(e) && (gone(e).is_some_and(|w| has(last, &w)) || gone(last).is_some_and(|w| has(e, &w)))
+}
+
+/// So are two words that changed places ("Me and Priya" -> "Priya and I", "where is he" -> "where he is"): either half alone says one of them twice.
+fn swapped(src: &str, last: &Suggestion, e: &Suggestion) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        let subject = |w: &str| match w { "me" => "i", "him" => "he", "her" => "she", "us" => "we", "them" => "they", w => w }.to_string();
+        text.to_lowercase().split_whitespace().map(subject).collect()
+    };
+    let old = |e: &Suggestion| words(&slice(src, e.start, e.end));
+    let crossed = |a: &Suggestion, b: &Suggestion| words(&a.replacement).iter().any(|w| old(b).contains(w) && !words(&b.replacement).contains(w) && !old(a).contains(w));
+    let sound = |e: &Suggestion| e.rule.as_deref() == Some("soundalike");
+    !sound(last) && !sound(e) && slice(src, last.end, e.start).split_whitespace().count() <= 2 && (crossed(last, e) || crossed(e, last))
+}
+
+/// `edits` with each one that is `together` with the one before it made one edit.
+fn joined(src: &str, edits: impl IntoIterator<Item = Suggestion>, together: fn(&str, &Suggestion, &Suggestion) -> bool) -> Vec<Suggestion> {
+    let mut out: Vec<Suggestion> = Vec::new();
+    for e in edits {
+        match out.last_mut() {
+            Some(last) if together(src, last, &e) => {
+                last.replacement += &(slice(src, last.end, e.start) + &e.replacement);
+                last.end = e.end;
+                if last.replacement.ends_with(' ') && slice(src, last.end - 1, last.end) == " " {
+                    last.replacement.pop();
+                    last.end -= 1;
+                }
+                last.reason = reason(&slice(src, last.start, last.end), &last.replacement).into();
             }
+            _ => out.push(e),
         }
-        _ => out.push(e),
     }
     out
 }
@@ -1031,6 +1057,18 @@ mod tests {
     }
 
     /// Two words people mix up: the card says what the right one is for. The same cases in test-llm.js.
+    #[test]
+    fn two_words_that_changed_places_are_one_fix() {
+        let of = |src: &str, hyp: &str, end: usize| -> Vec<(usize, usize, String)> {
+            suggestions_owned(src, hyp, &Sw::default(), &[crate::provenance::Owner(0, end, "phrases".into())]).into_iter().map(|e| (e.start, e.end, e.replacement)).collect()
+        };
+        assert_eq!(of("Me and Priya has been late.", "Priya and I have been late.", 16), [(0, 16, "Priya and I have".to_string())]);
+        assert_eq!(of("Me and him went out.", "He and I went out.", 10), [(0, 10, "He and I".to_string())]);
+        assert_eq!(of("Him and me was late.", "He and I were late.", 14).len(), 2);
+        let one = suggestions("I don't know where is he.", "I don't know where he is.");
+        assert_eq!(one.iter().map(|e| (e.start, e.end, e.replacement.as_str(), e.reason.as_str())).collect::<Vec<_>>(), [(13, 24, "where he is", "Word order")]);
+    }
+
     #[test]
     fn a_mixed_up_word_is_explained() {
         let told = |src: &str, hyp: &str| suggestions(src, hyp).into_iter().map(|e| describe(src, e, &HashSet::new())).map(|e| (e.reason, e.kind.unwrap())).collect::<Vec<_>>();
