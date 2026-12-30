@@ -22,7 +22,7 @@ export default defineConfig({
     "build:publicAssets": (wxt, files) => {
       const release = wxt.config.mode === "production", firefox = wxt.config.browser === "firefox";
       const page = (html: string) => { const kept = release ? noHooks(html) : html; return firefox ? withShim(kept) : kept; };
-      files.splice(0, files.length, ...[...files, ...(release ? [] : readdirSync(TESTS).map((f: string) => ({ absoluteSrc: resolve(TESTS, f), relativeDest: f })))].filter((f) => firefox || f.relativeDest !== "firefox.js").map((f) =>
+      files.splice(0, files.length, ...[...files, ...(release ? [] : readdirSync(TESTS).map((f: string) => ({ absoluteSrc: resolve(TESTS, f), relativeDest: f })))].filter((f) => firefox ? !f.relativeDest.startsWith("wllama") : f.relativeDest !== "firefox.js").map((f) =>
         f.relativeDest.endsWith(".html") && "absoluteSrc" in f ? { relativeDest: f.relativeDest, contents: page(readFileSync(f.absoluteSrc, "utf8")) } : f));
     },
     "build:manifestGenerated": (wxt, manifest) => {

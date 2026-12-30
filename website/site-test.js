@@ -83,7 +83,7 @@
     one("summary", rows_[1]).click();
     const ways = all("#install .ways article"), can = ways.map((w) => all(".can li", w).map(plain).join("|")), setup = plain(one("#install .setup"));
     check("installing says how big the download is, what it takes, and what it doesn't run on", /1\.1 GB/.test(setup) && /2\.9 GB of memory/.test(setup) && /349 MB/.test(setup) && /0\.7 GB/.test(setup) && /Mac or Linux/.test(setup));
-    check("each version says what it does and what it needs", can.length === 2 && can.every((c) => /grammar/i.test(c) && /rewrit/i.test(c) && /dictation/i.test(c)) && /Windows app is open/.test(can[1]));
+    check("each version says what it does", can.length === 2 && can.every((c) => /grammar/i.test(c) && /rewrit/i.test(c) && /dictation/i.test(c)));
     check("adding it to the browser is three steps, and Firefox isn't offered", all("li", all("ol", ways[1])[0]).length === 3 && !/firefox/i.test(document.body.innerText));
     const root = document.documentElement, wasTouch = root.classList.contains("touch"), send = one("#install .send"), sendBtn = one("button", send), gone = (e) => !e.checkVisibility();
     root.classList.add("touch");

@@ -2,7 +2,8 @@
 // model-downloads.json (extension/tools/model_downloads.py writes it; the desktop app builds in the same file). Nothing is replaced until every file has arrived and its SHA-256 is right.
 // What has arrived when the connection stops stays beside them as `<name>.<start of its SHA-256>.part`, and the next Download goes on from there.
 import list from "./model-downloads.json" with { type: "json" };
-import { GRAMMAR_FILES, OPTIONAL_FILES, speechFolder, slotFolder } from "./model-files.ts";
+import { GRAMMAR_FILES, OPTIONAL_FILES, rewriterFolder, speechFolder, slotFolder, type RewriterId } from "./model-files.ts";
+import { sha256 } from "./sha256.ts";
 
 export type Item = { name: string; url: string; sha256: string; bytes?: number };
 export type Progress = (percent: number) => void;
@@ -18,8 +19,10 @@ export const megabytes = (files: Item[]) => Math.round(files.reduce((n, f) => n 
 export const BROWSER = { standard: forBrowser("standard"), light: forBrowser("light"), thorough: items("thorough") };
 
 const hex = (sum: ArrayBuffer) => [...new Uint8Array(sum)].map((b) => b.toString(16).padStart(2, "0")).join("");
-// ponytail: WebCrypto has no streaming hash, so a file is read whole once (0.8 GB for Thorough, let go at once); a streaming SHA-256 if that is ever too much.
-const right = async (file: File, f: Item) => (f.bytes === undefined || file.size === f.bytes) && hex(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())) === f.sha256;
+// The browser's own SHA-256 is quicker but reads the file whole: for the rewriters, which don't fit, there is ours.
+const WHOLE = 1e9;
+const right = async (file: File, f: Item) => (f.bytes === undefined || file.size === f.bytes)
+  && (file.size > WHOLE ? await sha256(file) : hex(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()))) === f.sha256;
 
 /** Makes each folder hold exactly its files. Files already there and right are kept; on any failure or cancel the folders' files stay as they were. */
 export async function download(jobs: { folder: any; files: Item[] }[], name: string, progress: Progress, signal: AbortSignal, { stall = STALL, size = 0 } = {}) {
@@ -32,6 +35,8 @@ export async function download(jobs: { folder: any; files: Item[] }[], name: str
     if (!have || !(await right(have, f))) missing.push(f);
   }
   const total = missing.reduce((n, f) => n + (f.bytes ?? 0), 0) || size;
+  const space = await navigator.storage?.estimate?.().catch(() => null), noRoom = `Couldn't download ${name}: there isn't enough free disk space.`;
+  if (space?.quota !== undefined && total > space.quota - (space.usage ?? 0)) throw new Error(noRoom);
   let done = 0, full = false;
   const shown = () => { if (total) progress(Math.min(99, Math.floor((done / total) * 100))); };
   progress(0);
@@ -75,6 +80,7 @@ export async function download(jobs: { folder: any; files: Item[] }[], name: str
           await out.close().catch(() => {}); // closing is what keeps the bytes for the next try
           throw e;
         }
+        if (total && done >= total) progress(100);  // all of it is here: what is left is to check it, which takes a while for a big file
         if (!(await right(await part.getFile(), f))) {
           await f.folder.removeEntry(partOf(f));
           throw new Error(`Couldn't download ${name}: ${f.name} arrived damaged. Try again.`);
@@ -84,7 +90,7 @@ export async function download(jobs: { folder: any; files: Item[] }[], name: str
         if (signal.aborted) throw new Error("The download was cancelled.");
         if (quiet.signal.aborted || e instanceof TypeError) throw new Error(`Couldn't download ${name}: the connection stopped. Download again to carry on from there.`);
         full = (e as Error).name === "QuotaExceededError";
-        if (full) throw new Error(`Couldn't download ${name}: there isn't enough free disk space.`);
+        if (full) throw new Error(noRoom);
         throw e;
       } finally {
         clearTimeout(timer);
@@ -119,4 +125,9 @@ export async function downloadGrammar(id: "standard" | "light" | "thorough", nam
 export async function downloadSpeech(entry: { id: string; name: string; downloadMb: number; files: Record<string, string>; sha256: Record<string, string> }, progress: Progress, signal: AbortSignal) {
   const files = Object.entries(entry.files).map(([name, url]) => ({ name, url, sha256: entry.sha256[name]! }));
   await download([{ folder: await speechFolder(entry.id), files }], entry.name, progress, signal, { size: entry.downloadMb * 1e6 });
+}
+
+/** A rewriter, each in a folder of its own. */
+export async function downloadRewriter(id: RewriterId, name: string, progress: Progress, signal: AbortSignal) {
+  await download([{ folder: await rewriterFolder(id), files: items(`rewriter-${id}`) }], name, progress, signal);
 }

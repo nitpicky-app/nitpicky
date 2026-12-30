@@ -1,18 +1,19 @@
 <script lang="ts">
   import type { Desk } from "../../lib/models";
   import Extras from "../../lib/ui/Extras.svelte";
-  import Disclosure from "../../lib/ui/Disclosure.svelte";
   import { DESKTOP_HOME, MODELS_PUBLISHED } from "../../lib/release";
+  import { canRewrite, catalog, size } from "../../lib/uses";
   import Toggle from "../../lib/ui/Toggle.svelte";
   // Tools, laid out as the desktop app's (desktop/app/ui/PopupTools.svelte): the rewriter, then the extras (Word lookup, Find sources, Read
-  // aloud, the same component). The extension has no rewriter of its own to pick: it uses the desktop app's, or the writer's llama-server.
+  // aloud, the same component). The rewriter is the desktop app's (or the writer's llama-server) while that runs, else the one in this browser.
   let { ready, stored, status, desk, save }: {
-    ready: boolean; stored: Record<string, any>; status: { running?: boolean; rewriter?: boolean } | null; desk: Desk; save: (values: Record<string, unknown>) => void;
+    ready: boolean; stored: Record<string, any>; status: { running?: boolean; rewriter?: boolean; browserRewriter?: "2b" | "4b" | null } | null; desk: Desk; save: (values: Record<string, unknown>) => void;
   } = $props();
-  const catalog = (globalThis as any).NitpickyCatalog;
-  const state = $derived(!ready ? "Checking…" : status?.rewriter ? "Ready" : desk.present ? "Starts when you use it" : "Not running");
-  const hint = $derived(desk.ownRewriter ? `Your own model (${desk.ownRewriter}), from the desktop app. Not tested by Nitpicky.` : desk.present ? "The desktop app's rewriter. Its larger one, Best, is picked in the desktop app's Tools."
-    : "Rewrites come from the Nitpicky desktop app. Open it to use them.");
+  const own = $derived(status?.browserRewriter);
+  const state = $derived(!ready ? "Checking…" : status?.rewriter ? "Ready" : own ? "Starts when you use it" : canRewrite ? "Not added" : "Not running");
+  const hint = $derived(!ready ? "" : desk.ownRewriter ? `Your own model (${desk.ownRewriter}), from the desktop app. Not tested by Nitpicky.` : status?.rewriter ? (desk.present ? "The desktop app's rewriter. Its larger one, Best, is picked in the desktop app's Tools." : "The rewriter on this computer's llama-server.")
+    : own ? `The ${own.toUpperCase()} rewriter, in this browser. The first rewrite takes longer while it loads.`
+    : canRewrite ? `Rewriting needs a model: a ${size(catalog.REWRITER.downloadGb * 1000)} download, once. It runs in this browser.` : desk.present ? "The desktop app has no rewriter yet. Add one in its Tools." : "Rewrites come from the Nitpicky desktop app. Open it to use them.");
   const voice = (message: Record<string, unknown>) => chrome.runtime.sendMessage({ type: "nitpicky-voice", ...message }).catch(() => {});
   // Turning Read aloud on warms the voice engine, and picking a voice plays a sample of it (as the old voice card did).
   function saveExtra(change: Record<string, unknown>) {
@@ -26,10 +27,7 @@
 <div class="group">
   <Toggle id="rewriteFast" label="Fast rewrites" checked={stored.rewriteFast} onchange={(on) => save({ rewriteFast: on })}>One try and one retry instead of four versions: about twice as fast, with fewer good rewrites.</Toggle>
 </div>
-<p class="hint" id="rewriter-hint">{hint}{#if MODELS_PUBLISHED && !desk.present}{" "}<a href={DESKTOP_HOME} target="_blank" rel="noreferrer">Get the desktop app</a>{/if}</p>
-{#if ready && !desk.present && !status?.rewriter}
-  <div id="rewriter-own"><Disclosure label="Without the desktop app"><p class="hint">Start llama-server -m {catalog.REWRITER.file} --cache-ram 0 --parallel 4 --ctx-size 8192 (llama.cpp build {catalog.REWRITER.minLlamaBuild} or newer).</p></Disclosure></div>
-{/if}
+<p class="hint" id="rewriter-hint">{hint}{#if ready && !(desk.present && status?.rewriter)}{" "}{#if canRewrite}<a href="setup.html#rewriter" target="_blank" id="add-rewriter">{own ? "Change or remove it" : "Add the rewriter"}</a>{:else if MODELS_PUBLISHED && !desk.present}<a href={DESKTOP_HOME} target="_blank" rel="noreferrer">Get the desktop app</a>{/if}{/if}</p>
 
 <h2>Extras</h2>
 <Extras s={stored as any} save={saveExtra} />

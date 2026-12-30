@@ -5,7 +5,7 @@
   import type { Desk } from "../../lib/models";
   import { icon } from "../../lib/ui/icon";
   import UseSettings from "../../lib/ui/UseSettings.svelte";
-  import { canDictate, writingDefault, type Use } from "../../lib/uses";
+  import { canDictate, canRewrite, writingDefault, type Use } from "../../lib/uses";
   import ListPage from "../../lib/ui/ListPage.svelte";
   import Toggle from "../../lib/ui/Toggle.svelte";
   import RulesList from "../../lib/ui/RulesList.svelte";
@@ -24,7 +24,7 @@
   // Turning Nitpicky on and off is the header's switch, on every tab. `page` is bound by the popup, so Home's Change model can open Model.
   let { ready, ram, ontools, page = $bindable(""), sites = $bindable(), hostname, pausedHere, summary, fromFile, alert, engine, stored, status, added, desk, save, ondesk, onpause, onengine, onreport }: {
     ready: boolean; ram?: number; ontools: () => void; page?: string; sites: { siteMode: "all" | "only"; paused: string[]; onlySites: string[] }; hostname: string; pausedHere: boolean;
-    summary: string; fromFile: boolean; alert: boolean; engine: string; stored: Record<string, any>; status: { rewriter?: boolean } | null; added: { grammar: boolean; thorough: boolean };
+    summary: string; fromFile: boolean; alert: boolean; engine: string; stored: Record<string, any>; status: { rewriter?: boolean; browserRewriter?: "2b" | "4b" | null } | null; added: { grammar: boolean; thorough: boolean };
     desk: Desk; ondesk: (desk: Desk) => void;
     save: (values: Record<string, unknown>) => void; onpause: (on: boolean) => void; onengine: (engine: string) => void; onreport: (text: string) => Promise<boolean>;
   } = $props();
@@ -107,7 +107,7 @@
     {#if ready}<ModelTab {engine} grammarVariant={stored.grammarVariant} {added} {desk} {onengine} {ondesk} />{/if}
     <div class="links"><a class="link-button" href="setup.html#models" target="_blank" id="open-setup"><span use:icon={"rocket"}></span>Manage models</a></div>
     <h2>Rewriter</h2>
-    <button class="row" id="open-rewriter" type="button" onclick={ontools}><span>Rewriter<small>{status?.rewriter ? "Ready" : desk.present ? "The desktop app's" : "Not running"}</small></span><span class="go"><Icon name="chevron" size={16} /></span></button>
+    <button class="row" id="open-rewriter" type="button" onclick={ontools}><span>Rewriter<small>{status?.rewriter ? (desk.present ? "The desktop app's" : "Ready") : status?.browserRewriter ? `${status.browserRewriter.toUpperCase()}, in this browser` : canRewrite ? "Not added" : "Not running"}</small></span><span class="go"><Icon name="chevron" size={16} /></span></button>
   </ListPage>
 {:else if page === "dictation"}
   <ListPage title="Dictation" backId="page-back" onback={back}>

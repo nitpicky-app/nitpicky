@@ -127,6 +127,10 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     speed.whenQuiet(speed.busy).then((quiet) => quiet ? speed.runIsolated().then((bench) => reply({ bench })) : reply({ busy: true })).catch((error) => reply({ error: String(error) }));
     return true;
   }
+  if (message.type === "nitpicky-offscreen-rewriter-off") {  // its model was removed from the browser
+    void globalThis.NitpickyRewriter.unload();
+    return;
+  }
   if (message.type === "nitpicky-offscreen-play") {
     if (message.prefetch) { recordingUrl(message.url).then(() => reply({ ready: true }), () => reply({ ready: false })); return true; }
     reader.stop();  // a recording replaces a reading; its report would only say idle

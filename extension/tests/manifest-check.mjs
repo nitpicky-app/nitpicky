@@ -28,6 +28,7 @@ const own = firefox ? [
     assert.notEqual(m.background.persistent, false);  // the models stay loaded
   }],
   ["gecko", () => { const g = m.browser_specific_settings?.gecko; assert.ok(g?.id && parseInt(g.strict_min_version) >= 140 && g.data_collection_permissions?.required); }],
+  ["no rewriter runtime, which Firefox can't use", () => assert.ok(!existsSync(join(folder, "wllama")))],
   ["no Chrome-only keys", () => { for (const k of ["cross_origin_opener_policy", "cross_origin_embedder_policy", "host_permissions", "action"]) assert.ok(!(k in m), k); }],
   ["firefox.js first in every page", () => {
     for (const f of readdirSync(folder, { recursive: true }).map(String).filter((f) => f.endsWith(".html"))) assert.match(readFileSync(join(folder, f), "utf8").match(/<script[^>]*>/)?.[0] || "", /src="\/?firefox\.js"/, f);
@@ -42,6 +43,7 @@ const own = firefox ? [
   ["web_accessible_resources", () => assert.ok(m.web_accessible_resources?.some((r) => r.resources.includes("fonts/atkinson-hyperlegible-next-latin.woff2") && r.matches.includes("<all_urls>")))],
   ["action popup", () => assert.ok(m.action?.default_popup?.endsWith("popup.html"))],
   ["background", () => assert.equal(m.background?.service_worker, "background.js")],
+  ["the rewriter's runtime", () => { for (const f of ["wllama.js", "wllama.wasm", "worker.js", "thread.js", "LICENCE"]) assert.ok(existsSync(join(folder, "wllama", f)), `missing ${f}`); }],
   ["no Firefox file", () => assert.ok(!existsSync(join(folder, "firefox.js")))],
 ];
 const checks = [

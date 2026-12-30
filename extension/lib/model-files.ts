@@ -80,3 +80,9 @@ export async function removeSpeech(id: string) {
   const folder = await speechFolder(id);
   for (const f of await speechFilesIn(id)) await folder.removeEntry(f.name);
 }
+
+// The rewriters: models/rewriter-2b and models/rewriter-4b, one file each. background.js and rewriter-engine.js read them from there.
+export type RewriterId = "2b" | "4b";
+export const rewriterFolder = async (id: RewriterId) => (await models()).getDirectoryHandle(`rewriter-${id}`, { create: true });
+export const hasRewriter = async (id: RewriterId, file: string): Promise<boolean> => (await rewriterFolder(id)).getFileHandle(file).then(() => true, () => false);
+export const removeRewriter = async (id: RewriterId) => (await models()).removeEntry(`rewriter-${id}`, { recursive: true }).catch((e: Error) => { if (e.name !== "NotFoundError") throw e; });

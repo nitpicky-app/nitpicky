@@ -5,17 +5,20 @@ globalThis.NitpickyCatalog = (() => {
   // Our rewriter on the writer's own llama-server. The 2B is the default everywhere: the numbers are from the
   // test machine (Q8_0, llama.cpp build 12855, CPU, 12 threads) on 250 development passages, usable = passes every check, with one retry
   // (Fast rewrites) and best of 4 (the default). Seconds: one request on an idle machine (rewrite-latency.mjs, medians over 40 dev passages): one
-  // retry and best of 4; memory of the running server with its prompt cache off (--cache-ram 0).
+  // retry and best of 4; memory of the running server with its prompt cache off (--cache-ram 0). `browser`: in the extension, on the same machine's
+  // processor (4 passages of 54 to 58 words, best of 4); memory is what Chrome uses above what it did before.
   const REWRITER = {
     name: "Nitpicky Rewriter", size: "2B", file: "nitpicky-rewriter-2b.Q8_0.gguf", link: null, onRequest: true,
     blurb: "Rewrites a selection more clearly in your own voice, on your computer. It checks its own work and says when a rewrite didn't pass.",
     usable: 72.8, usableBest4: 80.0, secondsPer100Words: 5.8, secondsPer100WordsBest4: 12.3, seconds: 2.46, // seconds: a 20-word sentence with the default best of 4
     memoryGb: 2.7, downloadGb: 2.0, minLlamaBuild: 12855,
+    browser: { memoryGb: 2.9, secondsPer100WordsBest4: 19 },
   };
   // The slower, fuller option, the desktop's "best quality": on the same 250 passages (one retry 75.6, best of 4 82.4), about 4x the time
   // (44.7 s per 100 words with best of 4). Meaning slips tie with the 2B. Its one-retry speed and memory aren't measured.
   const REWRITER_4B = { ...REWRITER, size: "4B", file: "nitpicky-rewriter-4b-rs4d.Q8_0.gguf", usable: 75.6, usableBest4: 82.4,
-    secondsPer100Words: undefined, secondsPer100WordsBest4: 44.7, seconds: undefined, memoryGb: undefined, downloadGb: 4.5 };
+    secondsPer100Words: undefined, secondsPer100WordsBest4: 44.7, seconds: undefined, memoryGb: undefined, downloadGb: 4.5,
+    browser: { memoryGb: 7.3, secondsPer100WordsBest4: 55 } };
 
   const READER = {
     name: "Pocket TTS voice", size: "100M", blurb: "Reads text aloud on your computer. Nothing you read leaves it. The first use downloads the model.",

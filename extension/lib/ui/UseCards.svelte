@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isRecommended, memoryNote, options, size, type Chosen, type Pick, type Use } from "../uses";
+  import { canRewrite, isRecommended, memoryNote, options, size, type Chosen, type Pick, type Use } from "../uses";
   import Chip from "./Chip.svelte";
   import Icon from "./Icon.svelte";
   let { cards, selected = $bindable(), chosen = $bindable({}), desktop = false, ram = null }: {
@@ -9,11 +9,11 @@
   // What each card does, said once: to screen readers only (the diagram says it to everyone else).
   const descriptions: Record<Use, [string, string]> = {
     grammar: ["Underlines mistakes as you type. Click one to take the fix or keep what you wrote.", "Underlines mistakes as you type. Click one to take the fix or keep what you wrote."],
-    rewrite: ["Select a sentence and ask for a clearer version that still sounds like you. Needs the desktop app or your own llama-server.", "Select a sentence and ask for a clearer version that still sounds like you."],
+    rewrite: ["Select a sentence and ask for a clearer version that still sounds like you." + (canRewrite ? "" : " Needs the desktop app or your own llama-server."), "Select a sentence and ask for a clearer version that still sounds like you."],
     dictation: ["Click the mic beside a text box and talk. Your words are typed where the cursor is.", "Hold the shortcut and talk. Your words are typed where the cursor is, in any app."],
     read: ["Hear your writing read back. It's an easy way to catch a missing word or a clumsy sentence.", "Hear your writing read back. It's an easy way to catch a missing word or a clumsy sentence."],
   };
-  // The models a card offers, when there is more than one (the extension can't download a rewriter, the voice is one model).
+  // The models a card offers, when there is more than one.
   const choices = (use: Use) => options(desktop ? "desktop" : "extension", use, ram);
 
 </script>
@@ -65,7 +65,7 @@
             <span>See you at <span class="lit">six.</span></span>{@render arrow()}<span class="sound">{@render wave()}</span>
           {/if}
         </span>
-        {#if m.use === "rewrite" && !desktop}
+        {#if m.use === "rewrite" && !desktop && !canRewrite}
           <span class="needs"><Chip icon="desktop" label="Needs" title="Needs the desktop app or your own llama-server.">Uses the desktop app</Chip></span>
         {/if}
         <!-- With a chooser open, its rows carry these numbers: the row folds away (the chooser's technique, run the other way). -->

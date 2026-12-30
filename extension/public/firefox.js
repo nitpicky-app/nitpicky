@@ -5,6 +5,8 @@
   // Firefox refuses every recording asked for by the background page or a frame in it, where dictation.js records, whatever the writer has allowed. So dictation is
   // off (dictation-route.js) and isn't offered (setup, the popup) until it records somewhere else.
   globalThis.NitpickyNoDictation = true;
+  // The rewriter needs threads (cross-origin isolation), which Firefox gives no extension page. There it runs in the desktop app or the writer's own llama-server.
+  globalThis.NitpickyNoRewriter = true;
   // "Share suggestions": Firefox asks the writer itself before an extension sends text from a page (wxt.config.ts declares it as optional). `ask` needs a click.
   const share = "websiteContent";
   globalThis.NitpickyDataConsent = {

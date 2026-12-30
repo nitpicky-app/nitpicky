@@ -16,14 +16,14 @@ import vm from "node:vm";
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
 (await import("node:module")).createRequire(import.meta.url)(join(PUBLIC, "memory.js"));  // sets globalThis.NitpickyMemory: the key, as the page computes it
 const source = readFileSync(join(PUBLIC, "background.js"), "utf8");
-const speedSource = readFileSync(join(PUBLIC, "speed-test.js"), "utf8");
+const speedSource = readFileSync(join(PUBLIC, "speed-test.js"), "utf8"), catalogSource = readFileSync(join(PUBLIC, "model-catalog.js"), "utf8");
 const offscreenSource = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "public", "offscreen.js"), "utf8");
 assert.match(offscreenSource, /const CAREFUL_WAIT = 120_000;/, "the offscreen page's wait is unchanged");
 assert.match(source, /const PORTS = \[8080, 18080, 28080\]/, "the ports are the desktop's (state.rs PORTS)");
 assert.ok(readFileSync(join(PUBLIC, "..", "..", "desktop", "app", "src-tauri", "src", "state.rs"), "utf8").includes("pub const PORTS: [u16; 3] = [8080, 18080, 28080];"), "and the desktop's are the extension's");
 
 // The fake desktop: `mode` picks what it does; `asked` holds the request bodies it got.
-let mode = "ok", raw = null, literal = "";
+let mode = "ok", raw = null, literal = "", serverRewriter = false;
 const asked = [];
 const GOOD = { content: "She goes home.", flagged: "She goes home. And", optional: [{ start: 1, end: 2, replacement: "x", reason: "r" }], unknown: ["goes"], cut: true };
 const desktop = http.createServer((req, res) => {
@@ -33,6 +33,8 @@ const desktop = http.createServer((req, res) => {
     if (dead) { req.socket.destroy(); return; }  // the desktop app quit
     if (req.url === "/nitpicky/status" || req.url === "/nitpicky/model") { deskRoute(req, body, res); return; }
     if (req.url === "/models" && statusMode === "hungModels") { setTimeout(() => res.destroy(), 3000).unref(); return; }
+    if (req.url === "/models" && serverRewriter) { res.writeHead(200).end(JSON.stringify({ data: [{ id: "nitpicky-rewriter-2b.Q8_0", source: "preset" }] })); return; }
+    if (req.url === "/tokenize") { res.writeHead(200).end(JSON.stringify({ tokens: ["server", JSON.parse(body).model] })); return; }
     if (req.url === "/models") { res.writeHead(404); res.end(); return; }  // the status check's look at llama-server
     if (req.url === "/nitpicky/careful" && body === "") { probes++; res.writeHead(probeAnswer, { "content-type": "application/json" }).end('{"error":"x"}'); return; }  // the status's look
     if (req.url === "/nitpicky/careful") { carefulAnswer(req, JSON.parse(body), res); return; }
@@ -144,14 +146,30 @@ await new Promise((r) => closed.close(r));
 // speed: what the offscreen page's speed test answers (null: it fails); cpu: false is a browser without chrome.system.cpu (Firefox);
 // local: the extension's local storage, shared by workers that are one browser.
 const BENCH = { single: 10, multi: 20, memGbps: 5 };
-function worker(at = port, session = {}, { noModel = false, fastWaits = false, speed = BENCH, cpu = true, local = {}, step = 0, second = absentPort } = {}) {  // second: what 18080 leads to
-  const w = { clock: 1_000_000, offscreen: 0, urls: [], listener: null, page: null, waits: [], offscreenStages: [], speedRuns: 0 };
+function worker(at = port, session = {}, { noModel = false, fastWaits = false, speed = BENCH, cpu = true, local = {}, step = 0, second = absentPort, rewriters = [] } = {}) {  // second: what 18080 leads to
+  const w = { clock: 1_000_000, offscreen: 0, urls: [], listener: null, page: null, waits: [], offscreenStages: [], speedRuns: 0, ports: [], pageHears: () => ({ go: true }) };
   const fetchLocal = (url, init) => { w.urls.push(String(url)); return fetch(String(url).replace(/^http:\/\/127\.0\.0\.1:(\d+)/, (_, p) => `http://127.0.0.1:${{ 8080: at, 18080: second }[p] ?? absentPort}`), init); };
   // The offscreen page: the real offscreen.js for the careful call (its 120 s wait shortened to 1 s here), else a stand-in.
   const shortWait = { any: (s) => AbortSignal.any(s), timeout: (ms) => { w.waits.push(ms); return AbortSignal.timeout(ms === 120_000 ? 1000 : ms); } };
   vm.runInNewContext(offscreenSource, { navigator: {}, chrome: { runtime: { onMessage: { addListener: (f) => (w.page = f) } } }, globalThis: { NitpickyTools: { createVoice: () => ({}) } }, NitpickyTools: {}, fetch: fetchLocal, AbortSignal: shortWait, AbortController, JSON, console });
+  // The rewriter's page (rewriter-engine.js): says it is loading, then answers, or waits for Stop. `rewriters`: the files this browser has.
+  const connect = ({ name }) => {
+    const heard = [], ask = { name };
+    w.ports.push(ask);
+    return { onMessage: { addListener: (f) => heard.push(f) }, onDisconnect: { addListener() {} }, disconnect: () => { ask.closed = true; },
+      postMessage: (m) => {
+        const say = (reply, ms) => setTimeout(() => heard.forEach((f) => f(reply)), ms);
+        Object.assign(ask, JSON.parse(JSON.stringify(m)));
+        say({ wrote: -1 }, 5);
+        if (!m.body.wait) say(m.body.broken ? { error: "no memory", cantStart: true } : { json: { tokens: ["browser", m.model.size] } }, 20);
+      } };
+  };
+  const at_ = (tree) => { const get = async (n) => { if (!tree[n]) throw new Error("NotFoundError"); return at_(tree[n]); }; return { getDirectoryHandle: get, getFileHandle: get }; };
+  const file = { "2b": "nitpicky-rewriter-2b.Q8_0.gguf", "4b": "nitpicky-rewriter-4b-rs4d.Q8_0.gguf" };
+  const storage = rewriters.length ? { storage: { getDirectory: async () => at_({ models: Object.fromEntries(rewriters.map((s) => [`rewriter-${s}`, { [file[s]]: {} }])) }) } } : {};
   const chrome = {
     runtime: {
+      connect,
       onInstalled: { addListener() {} },
       onMessage: { addListener: (f) => (w.listener = f) },
       sendMessage: async (m) => {
@@ -168,14 +186,15 @@ function worker(at = port, session = {}, { noModel = false, fastWaits = false, s
     offscreen: { hasDocument: async () => true },
     storage: { local: { get: async (defaults = {}) => ({ ...defaults, ...JSON.parse(JSON.stringify(local)) }), set: async (v) => { Object.assign(local, JSON.parse(JSON.stringify(v))); } },
       session: { get: async (key) => (typeof key === "string" ? { [key]: session[key] } : { ...key, ...session }), set: async (v) => { Object.assign(session, JSON.parse(JSON.stringify(v))); } } },
-    tabs: { create() {}, onRemoved: { addListener() {} }, onUpdated: { addListener() {} } },
+    tabs: { create() {}, sendMessage: async (_, m) => w.pageHears(m), onRemoved: { addListener() {} }, onUpdated: { addListener() {} } },
   };
   const waits = fastWaits ? { any: (s) => AbortSignal.any(s), timeout: (ms) => AbortSignal.timeout(ms / 10) } : AbortSignal;
-  const sandbox = vm.createContext({ chrome, importScripts() {}, fetch: fetchLocal, AbortSignal: waits, URL, console, setTimeout: (fn, ms) => setTimeout(fn, fastWaits && ms === 1000 ? 100 : ms), clearTimeout, setInterval, clearInterval, Date: { now: () => (w.clock += step) }, TextDecoderStream, TextEncoder, navigator: { hardwareConcurrency: 6 } });  // step: each look at the clock moves it (the timings test)
+  const sandbox = vm.createContext({ chrome, importScripts() {}, fetch: fetchLocal, AbortSignal: waits, AbortController, URL, console, setTimeout: (fn, ms) => setTimeout(fn, fastWaits && ms === 1000 ? 100 : ms), clearTimeout, setInterval, clearInterval, Date: { now: () => (w.clock += step) }, TextDecoderStream, TextEncoder, navigator: { hardwareConcurrency: 6, ...storage } });  // step: each look at the clock moves it (the timings test)
   vm.runInContext(speedSource, sandbox);  // background.js's importScripts("speed-test.js"): the machine's details
+  vm.runInContext(catalogSource, sandbox);
   vm.runInContext(source, sandbox);
   // out of the vm's realm; a message the worker doesn't handle answers "no reply" instead of never
-  w.send = (message) => new Promise((resolve) => { if (w.listener(message, {}, (r) => resolve(JSON.parse(JSON.stringify(r ?? null)))) !== true) resolve("no reply"); });
+  w.send = (message, sender = {}) => new Promise((resolve) => { if (w.listener(message, sender, (r) => resolve(JSON.parse(JSON.stringify(r ?? null)))) !== true) resolve("no reply"); });
   w.careful = (text = "She go home.", breaks = []) => w.send({ type: "nitpicky-careful", text, breaks });
   w.tag = (sentence = "She go home.", thorough = false) => w.send({ type: "nitpicky-tag", sentence, doc: [["go", false]], thorough });
   w.desk = () => w.send({ type: "nitpicky-desk" });
@@ -229,7 +248,7 @@ const results = [];
 async function test(name, fn) {
   stageMode = "ok"; stageAsked.length = 0;
   mode = "ok"; asked.length = 0; carefulMode = "ok"; carefulAsked.length = 0; probeAnswer = 400; probes = 0;
-  dead = false; statusMode = "ok"; deskState = STATUS(); statusAsks = 0; modelAsked.length = 0; modelAnswer = null; modelDelay = 0;
+  dead = serverRewriter = false; statusMode = "ok"; deskState = STATUS(); statusAsks = 0; modelAsked.length = 0; modelAnswer = null; modelDelay = 0;
   switchTimers.splice(0).forEach(clearTimeout);
   try { await fn(); results.push(`PASS ${name}`); } catch (e) { results.push(`FAIL ${name}: ${e.message}`); }
 }
@@ -663,6 +682,44 @@ await test("desk(): a long reason does not hide a working desktop", async () => 
   const d = await worker().desk();
   assert.equal(d.present, true);
   assert.equal(d.models[0].why, null);
+});
+
+// The rewriter: a server that lists one makes the rewrites, else the one in this browser, else there is none.
+const rewrite = (w, extra = {}, sender) => w.send({ type: "nitpicky-rewrite", route: "/tokenize", body: { content: "Hi" }, ...extra }, sender);
+await test("a rewrite with no rewriter anywhere says one is missing", async () => {
+  assert.deepEqual(await rewrite(worker(absentPort)), { missing: true });
+  assert.deepEqual(await rewrite(worker(port)), { missing: true }, "an open desktop app without one is no rewriter");
+});
+await test("a rewrite runs in this browser when no server has a rewriter, and the ports aren't asked again for a while", async () => {
+  const w = worker(absentPort, {}, { rewriters: ["2b"] });
+  assert.deepEqual(await rewrite(w), { json: { tokens: ["browser", "2b"] } });
+  assert.deepEqual([w.ports[0].name, w.ports[0].model.file, w.ports[0].route, w.ports[0].closed], ["nitpicky-rewriter", "nitpicky-rewriter-2b.Q8_0.gguf", "/tokenize", true]);
+  const looks = w.urls.length;
+  assert.deepEqual(await rewrite(w, { route: "info" }), { json: { model: "nitpicky-rewriter-2b.Q8_0.gguf" } });
+  assert.equal(w.urls.length, looks);
+  w.clock += 5 * 60_000 + 1;
+  await rewrite(w);
+  assert.ok(w.urls.length > looks);
+});
+await test("the desktop app's rewriter is used while it has one, before this browser's", async () => {
+  serverRewriter = true;
+  const w = worker(port, {}, { rewriters: ["2b", "4b"] });
+  assert.deepEqual(await rewrite(w), { json: { tokens: ["server", "nitpicky-rewriter-2b.Q8_0"] } });
+  assert.equal(w.ports.length, 0);
+});
+await test("the rewriter picked in Settings is used, or the one that is there", async () => {
+  const used = async (rewriters, rewriter) => (await rewrite(worker(absentPort, {}, { rewriters, local: { rewriter } }))).json.tokens[1];
+  assert.deepEqual([await used(["2b", "4b"], "4b"), await used(["2b", "4b"], "2b"), await used(["2b"], "4b"), await used(["4b"], "2b")], ["4b", "2b", "2b", "4b"]);
+  assert.equal((await worker(absentPort, {}, { rewriters: ["4b"] }).send({ type: "nitpicky-status" })).browserRewriter, "4b");
+  assert.equal((await worker(absentPort).send({ type: "nitpicky-status" })).browserRewriter, null);
+});
+await test("a rewriter that can't start says so, and Stop ends the request in this browser", async () => {
+  const w = worker(absentPort, {}, { rewriters: ["2b"] });
+  assert.deepEqual(await rewrite(w, { body: { broken: true } }), { error: true, cantStart: true });
+  const heard = [];
+  w.pageHears = (m) => { heard.push([m.id, m.n]); return { go: false }; };
+  assert.deepEqual(await rewrite(w, { id: 7, body: { wait: true } }, { tab: { id: 3 }, frameId: 0 }), { error: true, cantStart: false });
+  assert.deepEqual([heard, w.ports[1].closed], [[[7, -1]], true]);
 });
 
 await test("a hung list of rewriters cannot hold the popup status open", async () => {

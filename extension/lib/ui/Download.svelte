@@ -17,5 +17,5 @@
   }
 </script>
 
-<Button {kind} disabled={disabled || percent !== null} activity={percent === null ? undefined : percent ? "working" : "loading"} onclick={go}>{percent === null ? label : percent ? `Downloading… ${percent}%` : "Downloading…"}</Button>
+<Button {kind} disabled={disabled || percent !== null} activity={percent === null ? undefined : percent ? "working" : "loading"} onclick={go}>{percent === null ? label : percent >= 100 ? "Checking…" : percent ? `Downloading… ${percent}%` : "Downloading…"}</Button>
 {#if percent !== null}<Button kind="quiet" disabled={stopping} onclick={() => { stopping = true; stop?.abort(); }}>{stopping ? "Cancelling…" : "Cancel"}</Button>{/if}

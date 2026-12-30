@@ -469,7 +469,7 @@ NitpickyTestRules.push([/\bat this point in time\b/gi, () => "now", '"Now" says 
   await document.fonts.load('600 14px "Nitpicky UI"');
   check("the bundled font loads", document.fonts.check('600 14px "Nitpicky UI"') && [...document.fonts].some((f) => f.family.includes("Nitpicky UI") && f.status === "loaded"));
   check("the interface uses the bundled font", getComputedStyle($(".pill-text")).fontFamily.includes("Nitpicky UI"), getComputedStyle($(".pill-text")).fontFamily);
-  check("the logo stays still until the pill is clicked", ![$(".logo-nib"), ...ui.querySelectorAll(".logo-dot")].some((el) => el.getAnimations().length));
+  check("the logo stays still", ![...ui.querySelectorAll(".logo-dot")].some((el) => el.getAnimations().length));
   const marks =() => [...$(".mirror").querySelectorAll(".fix, .clarity")].map((s) => s.textContent);
   check("underlines the errors in a text box", marks().includes("definately") && marks().includes("their is") && marks().includes("could of"), marks().join("|"));
   check("leaves intentional style alone", !marks().some((m) => /honestly|Not my best|And/.test(m)), marks().join("|"));
@@ -716,51 +716,11 @@ NitpickyTestRules.push([/\bat this point in time\b/gi, () => "now", '"Now" says 
   // Summary panel from the pill: counts, dismissed items and restoring them.
   const tab = (name) => $(`[data-tab="${name}"]`).click();
   const tabCount = (name) => Number($(`[data-tab="${name}"] .count`)?.textContent || 0);
-  check("the pill carries the wordmark with two dots and a nib", !!$(".pill .logo .logo-nib") && ui.querySelectorAll(".pill .logo-dot").length === 2);
-  [$(".logo-nib"), ...ui.querySelectorAll(".logo-dot")].forEach((el) => el.getAnimations().forEach((a) => a.finish()));
-  check("the nib is hidden at rest", getComputedStyle($(".logo-nib")).opacity === "0");
-  // The outline is in the nib's own units and the shadow in the logo's (about 83 to the pixel), so each is measured in pixels before it counts.
-  const nibPx = $(".logo").getBoundingClientRect().height / $(".logo").viewBox.baseVal.height, nibStyle = getComputedStyle($(".logo-nib"));
-  const nibCtm = $(".logo-nib path").getScreenCTM(), strokePx = parseFloat(nibStyle.strokeWidth) * Math.hypot(nibCtm.a, nibCtm.b);
-  check("the nib has an outline of at least two pixels, so it shows on any page", strokePx >= 2, `${strokePx}px`);
-  check("the nib has a shadow of at least a pixel", /drop-shadow/.test(nibStyle.filter) && Math.max(...nibStyle.filter.match(/-?[\d.]+(?=px)/g).map(Number)) * nibPx >= 1, nibStyle.filter);
-  check("the dots stay after the animation", getComputedStyle($(".logo-dot")).transform === "none");
+  check("the pill carries the wordmark with two dots", !!$(".pill .logo") && ui.querySelectorAll(".pill .logo-dot").length === 2);
   const roundDot = $(".logo-dot").getBoundingClientRect();
   check("the pill's i-dots are about 4 pixels and nearly round (the font's own dot)", roundDot.width >= 3.5 && roundDot.width <= 5.5 && Math.abs(roundDot.width / roundDot.height - 1) < .1, `${roundDot.width} x ${roundDot.height}`);
   $(".pill").click();
-  const logoAnimations = [$(".logo-nib"), ...ui.querySelectorAll(".logo-dot")].flatMap((el) => el.getAnimations());
-  if (reduced) check("under reduced motion the nib stays still", logoAnimations.length === 0, String(logoAnimations.length));
-  else {
-  check("clicking the pill animates the nib and both dots", logoAnimations.length === 3, String(logoAnimations.length));
-  const lasts = logoAnimations.map((a) => a.effect.getComputedTiming().endTime / a.playbackRate);
-  check("the pen and the dots are done together, in under a second", Math.max(...lasts) <= 950 && Math.min(...lasts) === Math.max(...lasts), lasts.join(" "));
-  // The pen must move smoothly: no sudden jumps or changes of speed from one frame to the next.
-  const path = $(".logo-nib").getAnimations()[0].effect.getKeyframes().map((k) => k.transform.match(/-?[\d.]+/g).slice(0, 2).map(Number));
-  const unit = $(".logo").viewBox.baseVal.height / 62.5;  // the measures below are in the old 62.5-tall logo's units
-  const steps = path.slice(1).map((p, i) => Math.hypot(p[0] - path[i][0], p[1] - path[i][1]) / unit);
-  const jolts = steps.slice(1).map((s, i) => Math.abs(s - steps[i]));
-  check("the pen never jumps", Math.max(...steps) < 9, String(Math.max(...steps)));
-  check("the pen's speed changes gradually", Math.max(...jolts) < 1.2, String(Math.max(...jolts)));
-  const replays = logoAnimations[0].currentTime;
-  $(".pill").click();
-  $(".pill").click();
-  check("repeat clicks don't restart the pen", $(".logo-nib").getAnimations()[0] === logoAnimations[0] && logoAnimations[0].currentTime >= replays);
-  const pen = () => [$(".logo-nib"), ...ui.querySelectorAll(".logo-dot")].flatMap((el) => el.getAnimations()), still = () => pen().forEach((a) => a.finish());
-  still();
-  if ($(".dash-card").hidden) { $(".pill").click(); still(); }
-  $(".pill").click();
-  check("closing the panel doesn't play the pen", $(".dash-card").hidden && pen().length === 0, String(pen().length));
-  $(".pill").click();
-  check("opening it does", !$(".dash-card").hidden && pen().length === 3, String(pen().length));
-  if (shot === "logo") {
-    // Enlarged and frozen partway, to check by eye where the nib is and which dots have landed.
-    logoAnimations.forEach((a) => { a.pause(); a.currentTime = Number(params.get("t")); });
-    Object.assign($(".logo").style, { width: "480px", height: "121px" });
-    $(".dash-card").style.opacity = "0";  // still focusable, so the interface stays open
-    $(".pill").style.top = "120px";
-    return;
-  }
-  }
+  check("clicking the pill leaves its logo still", ![...ui.querySelectorAll(".logo, .logo *")].some((el) => el.getAnimations().length));
   check("the pill opens the summary", !$(".dash-card").hidden && $(".fix-card").hidden);
   check("the tabs count what's in them", tabCount("suggestions") === marks().length && tabCount("history") === 2, `${tabCount("suggestions")},${tabCount("history")}`);
   check("summary splits suggestions by type", /Grammar \d/.test($(".types")?.textContent || ""), $(".types")?.textContent);
@@ -1925,9 +1885,7 @@ NitpickyTestRules.push([/\bat this point in time\b/gi, () => "now", '"Now" says 
       && $('.rewrite-card [data-action="replace"]') && !$('.rewrite-card [data-action="replace"]').disabled, failed);
     keep();
     await rewriteNow([404]);
-    check("no rewriter says to start the desktop app, with llama-server behind a link", /Rewrites come from the Nitpicky desktop app/.test($(".rewrite-card .reason").textContent) && !$(".rewrite-card .reason").textContent.includes("llama-server") && !$(".rewrite-card details").open && $(".rewrite-card details").textContent.includes("llama-server -m nitpicky-rewriter-2b.Q8_0.gguf"), $(".rewrite-card").textContent);
-    $(".rewrite-card summary").click();
-    check("the link opens in the card, which stays", $(".rewrite-card details").open && !$(".rewrite-card").hidden);
+    check("no rewriter says what it downloads, with a button that adds it", /runs in this browser/.test($(".rewrite-card .reason").textContent) && $(".rewrite-card .reason").textContent.includes("2 GB") && !$(".rewrite-card").textContent.includes("desktop app") && $('.rewrite-card [data-action="add-rewriter"]')?.textContent.trim() === "Add the rewriter", $(".rewrite-card").textContent);
     keep();
     await rewriteNow([new Error("offline")]);
     check("a server error leaves the text alone", $(".rewrite-card").textContent.includes("The rewriter didn't answer") && plain.value === original, $(".rewrite-card").textContent);

@@ -74,8 +74,8 @@ const completions = (f) => f.calls.filter(([r]) => r === "/completion");
     [[null, ""], [2, ""], [20, ""], [22, "about 40 s left"], [22, "about 3 min left"], [97, "almost done"], [8, ""], [13, "about 3 min left"]], "a rewrite's progress");
   assert.deepStrictEqual([far({ share: 0.5 }, 60), far({ share: 0 }, 600)], [[50, "about 60 s left"], [null, ""]], "Rewrite more only knows its parts");
   const line = (run, more, at = 30) => T.rewriteLine({ began: 0, share: 0, part: 1, parts: 1, ...run }, more, at * 1000);
-  assert.deepStrictEqual([line({}), line({ parts: 3 }), line({ ...words, share: 0.22, part: 2, parts: 3 }), line({ parts: 3 }, true), line({}, true)],
-    ["Rewriting…", "Rewriting part 1 of 3…", "Rewriting part 2 of 3… About 40 s left.", "Looking for a different version, part 1 of 3…", "Looking for a different version…"]);
+  assert.deepStrictEqual([line({}), line({ parts: 3 }), line({ ...words, share: 0.22, part: 2, parts: 3 }), line({ parts: 3 }, true), line({}, true), line({ starting: true }), line({ starting: true, ...words, share: 0.02 })],
+    ["Rewriting…", "Rewriting part 1 of 3…", "Rewriting part 2 of 3… About 40 s left.", "Looking for a different version, part 1 of 3…", "Looking for a different version…", "Starting the rewriter…", "Rewriting…"]);
 
   // The demo options (?fast, ?citations ...) are read from the address only on the extension's own demo page, never from a host page.
   const loc = (protocol, pathname, search) => ({ protocol, pathname, search });

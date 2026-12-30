@@ -15,7 +15,7 @@ const LEFT = 88, FADE = 16;
 
 type Part = [from: number, to: number, speed: number];
 type Title = { at: number; title: string; line: string; night?: boolean };
-type Scene = { name: keyof typeof FOOTAGE; parts: Part[]; titles: Title[]; spedUp?: [number, number]; note?: string };
+type Scene = { name: keyof typeof FOOTAGE; parts: Part[]; titles: Title[]; spedUp?: [number, number] };
 
 // `parts` are frames of the recording and how fast they play. `at` and `spedUp` are frames of the recording too.
 const { marks: H } = headline, { marks: F } = fixes, { marks: W } = word, { marks: R } = rewrite, { marks: D } = dictation, { marks: P } = desktop;
@@ -25,7 +25,7 @@ const SCENES: Scene[] = [
     titles: [{ at: 0, title: "Underlines mistakes while you type", line: "Each fix comes with a reason, and nothing changes until you accept it." }] },
   { name: "word", parts: [[12, W.replaced, 1.15], [W.replaced, W.replaced + 50, 1]],
     titles: [{ at: 0, title: "Looks up a word", line: "Double-click it for the meaning and synonyms." }] },
-  { name: "rewrite", parts: [[14, R.working, 1.35], [R.working, R.ready, 1.3], [R.ready, R.replaced, 1], [R.replaced, R.replaced + 58, 1]], spedUp: [R.working, R.ready], note: "Needs the Windows app open",
+  { name: "rewrite", parts: [[14, R.working, 1.35], [R.working, R.ready, 1.3], [R.ready, R.replaced, 1], [R.replaced, R.replaced + 58, 1]], spedUp: [R.working, R.ready],
     titles: [{ at: 0, title: "Rewrites a passage in your voice", line: "Select it, press Rewrite, and read the result before you keep it." }] },
   { name: "dictation", parts: [[20, D.listening, 1.2], [D.listening, D.typed, 1.85], [D.typed, D.read, 1.2], [D.read, D.speaking, 1.4], [D.speaking, D.speaking + 75, 1]], spedUp: [D.listening, D.typed],
     titles: [{ at: 0, title: "Types what you say", line: "Dictation leaves out the ums and repeated words." }, { at: D.read, title: "Reads it back to you", line: "Choose one of nine voices." }] },
@@ -86,8 +86,6 @@ const SceneView = ({ scene, first }: { scene: (typeof PLACED)[number]; first: bo
       const style = { position: "absolute", right: LEFT, top: 138, font: "500 38px/50px Atkinson", color: MUTED } as const, sped = Math.min(fade(f, a, 10), 1 - fade(f, b, 10));
       return <>
         <div style={{ ...style, opacity: sped }}>Sped up</div>
-        {/* gives its place to "Sped up" while that shows */}
-        {scene.note && <div style={{ ...style, opacity: Math.min(fade(f, 7, 12), Math.max(1 - fade(f, a - 10, 10), fade(f, b + 10, 10)), 1 - fade(f, scene.frames - FADE, 8)) }}>{scene.note}</div>}
       </>;
     })()}
     {scene.name === "headline" && <div style={{ position: "absolute", left: 108, top: 904, font: "500 42px/1.3 Atkinson", color: INK, opacity: Math.min(fade(f, shown(scene, H.fixed) + 6, 14), 1 - fade(f, scene.frames - FADE - 4, 10)) }}>Free, open source, and it runs on your own computer.</div>}

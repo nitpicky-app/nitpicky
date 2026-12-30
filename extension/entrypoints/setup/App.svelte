@@ -2,9 +2,9 @@
   import { onMount, tick } from "svelte";
   import { fly } from "svelte/transition";
   import { prefersReducedMotion } from "svelte/motion";
-  import { GRAMMAR_FILES, THOROUGH_FILES, filesIn, hasAll, speechFilesIn } from "../../lib/model-files";
+  import { GRAMMAR_FILES, THOROUGH_FILES, filesIn, hasAll, hasRewriter, speechFilesIn, type RewriterId } from "../../lib/model-files";
   import { deskName as nameOf, MODELS, type Desk, type ModelFacts } from "../../lib/models";
-  import { canDictate, catalog, defaults, initialPicks, writingDefault, type Chosen, type Use } from "../../lib/uses";
+  import { canDictate, canRewrite, catalog, defaults, initialPicks, writingDefault, type Chosen, type Use } from "../../lib/uses";
   import Wordmark from "../../lib/ui/Wordmark.svelte";
   import UseCards from "../../lib/ui/UseCards.svelte";
   import Icon from "../../lib/ui/Icon.svelte";
@@ -21,18 +21,19 @@
   import Help from "./Help.svelte";
   import Hero from "./Hero.svelte";
   import PinIt from "./PinIt.svelte";
+  import Rewriter from "./Rewriter.svelte";
   import TryIt from "./TryIt.svelte";
 
   // Explicit Settings links never replay first run or apply a fresh set of defaults.
   function parse() {
     const hash = location.hash;
-    if (hash === "#help" || (hash === "#dictation" && canDictate) || hash === "#preferences") return hash;
+    if (hash === "#help" || (hash === "#dictation" && canDictate) || (hash === "#rewriter" && canRewrite) || hash === "#preferences") return hash;
     // A troubleshooting page (#fix-model...); one that isn't there is Help.
     if (hash.startsWith("#fix-")) return Object.hasOwn(TOPICS, hash.slice(5)) && (hash !== "#fix-dictation" || canDictate) ? hash : "#help";
     if (hash.startsWith("#models") || hash === "#dictation") return "#models";
     return hash === "#done" ? 5 : Number(/^#step-([1-5])$/.exec(hash)?.[1] ?? 1);
   }
-  const PAGES = ([["#models", "Grammar model"], ["#preferences", "Spelling and extras"], ["#dictation", "Dictation"], ["#help", "Help"]] as const).filter(([hash]) => hash !== "#dictation" || canDictate);
+  const PAGES = ([["#models", "Grammar model"], ["#rewriter", "Rewriter"], ["#preferences", "Spelling and extras"], ["#dictation", "Dictation"], ["#help", "Help"]] as const).filter(([hash]) => (hash !== "#dictation" || canDictate) && (hash !== "#rewriter" || canRewrite));
   let view = $state(parse()), direction = $state(1);
   let selected = $state<Use[]>(history.state?.uses ?? [...initialPicks]);
   let chosen = $state<Chosen>(history.state?.models ?? {});
@@ -40,6 +41,7 @@
   let model = $state<ModelFacts["id"]>("standard");
   let grammarFiles = $state<{ name: string; size: number }[]>([]), largeFiles = $state<{ name: string; size: number }[]>([]);
   let variant = $state(""), engine = $state(""), desk = $state<Desk | undefined>(), rewriter = $state(false), speech = $state(false);
+  let rewriters = $state<Record<RewriterId, boolean>>({ "2b": false, "4b": false }), rewriterPick = $state("2b");
   let loaded = $state(false), busy = $state(false), error = $state(""), accept = $state("");
   let main: HTMLElement;
   const cards = $derived(defaults("extension", ram, chosen));
@@ -50,12 +52,14 @@
   const deskSpeech = $derived(desk?.dictation?.on ? desk.dictation.model ?? undefined : undefined);
   const installed = (use: Use) => {
     if (use === "grammar") return !!desk?.present || (grammarId === "thorough" ? grammar && hasAll(largeFiles, THOROUGH_FILES) : grammar && variant === grammarId);
-    if (use === "rewrite") return rewriter;
+    if (use === "rewrite") return rewriter || rewriters[cards.find(m => m.use === "rewrite")!.id as RewriterId];
     if (use === "dictation") return !!deskSpeech || speech;
     return false; // the voice engine caches its model on first use
   };
   // The grammar model this browser runs now, or null (none added): the models page opens on it.
   const inUse = $derived<ModelFacts["id"] | null>(!grammar || !engine.startsWith("tagger") ? null : engine === "tagger-thorough" ? "thorough" : variant === "light" ? "light" : "standard");
+  // The rewriter this browser uses: the one picked, or the one that is there (background.js browserRewriter).
+  const rewriterInUse = $derived<RewriterId | null>((rewriterPick === "4b" ? ["4b", "2b"] as const : ["2b", "4b"] as const).find(id => rewriters[id]) ?? null);
   const pageModel = () => MODELS.find(m => location.hash === "#models-" + m.id)?.id ?? inUse ?? writingDefault(ram);
   const pending = $derived(choices.filter(m => m.use !== "read" && !installed(m.use)));
 
@@ -63,6 +67,12 @@
     const r = await chrome.runtime.sendMessage({ type: "nitpicky-status" }).catch(() => null);
     desk = r?.desk;
     rewriter = !!r?.rewriter;
+  }
+  async function findRewriters() {
+    const { REWRITER, REWRITER_4B } = catalog;
+    const [small, large, saved] = await Promise.all([hasRewriter("2b", REWRITER.file), hasRewriter("4b", REWRITER_4B.file), chrome.storage.local.get({ rewriter: "2b" })]);
+    rewriters = { "2b": small, "4b": large };
+    rewriterPick = saved.rewriter;
   }
   async function refresh(changed = false) {
     [grammarFiles, largeFiles] = await Promise.all([filesIn("grammar"), filesIn("grammar-large")]);
@@ -119,7 +129,7 @@
       const d = (globalThis as any).NitpickyDictationRoute.MODELS[0];
       const [memory, saved, files] = await Promise.all([
         catalog.readMemory(), chrome.storage.local.get({ acceptKey: "", setupComplete: false, engine: "" }),
-        speechFilesIn(d.id).catch(() => []), refresh(), status(),
+        speechFilesIn(d.id).catch(() => []), refresh(), findRewriters(), status(),
       ]);
       accept = saved.acceptKey || "Alt+Enter";
       speech = hasAll(files, d.files);
@@ -164,7 +174,9 @@
                 {:else if m.use === "dictation"}
                   <Dictation mode="files" bind:busy bind:added={speech} deskDictation={deskSpeech} />
                 {:else if m.use === "rewrite"}
-                  {#if rewriter}Running on this computer
+                  {#if rewriter}<span>{desk?.present ? "The desktop app has one" : "Running on this computer"}</span>
+                  {:else if installed(m.use)}<span>Added</span>
+                  {:else if canRewrite}<Rewriter setup={m.id as RewriterId} added={rewriters} bind:busy onchanged={findRewriters} />
                   {:else}
                     <span>Rewrites come from the Nitpicky desktop app. {#if MODELS_PUBLISHED}<a href={DESKTOP_HOME} target="_blank" rel="noreferrer">Get it</a>, start it{:else}Start it{/if}, then check again.</span>
                     <button type="button" onclick={status}>Check again</button>
@@ -216,6 +228,8 @@
             </section>
           {:else if view === "#models"}
             <div class="panel"><GetModel bind:selected={model} bind:busy {inUse} {desk} {deskName} {grammarFiles} {largeFiles} onchanged={() => refresh(true)} /></div>
+          {:else if view === "#rewriter"}
+            <div class="panel"><Rewriter added={rewriters} inUse={rewriterInUse} server={!rewriter ? "" : desk?.present ? "desk" : "own"} {ram} bind:busy onchanged={findRewriters} /></div>
           {:else if view === "#preferences"}
             <div class="panel"><Extras /></div>
           {:else if view === "#dictation"}

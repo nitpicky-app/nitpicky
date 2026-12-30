@@ -19,7 +19,7 @@ for (const app of ["desktop", "extension"]) {
     const d = speech.find(m => m.apps.includes(app) && m.id === "cohere-nano");
     assert.deepEqual(cards.map(m => m.use), ["grammar", "rewrite", "dictation", "read"]);
     assert.deepEqual(cards.slice(1).map(m => [m.name, m.mb, m.ram]), [
-      [REWRITER.name + " " + REWRITER.size, REWRITER.downloadGb * 1000, REWRITER.memoryGb],
+      [REWRITER.name + " " + REWRITER.size, REWRITER.downloadGb * 1000, app === "desktop" ? REWRITER.memoryGb : REWRITER.browser.memoryGb],
       [d.name, d.downloadMb, d.memoryGb], [READER.name, READER.downloadGb * 1000, READER.memoryGb],
     ]);
     assert.equal(cards[1].id, REWRITER.size.toLowerCase());
@@ -52,7 +52,7 @@ test("each app lists only the models it can download, from the catalogs", () => 
   assert.deepEqual(options("desktop", "grammar").slice(1).map(m => m.id), ["light", "thorough", "12b"], "the rest keep the catalog order");
   assert.ok(options("desktop", "grammar").some(m => m.id === "12b") && !options("extension", "grammar").some(m => m.id === "12b"));
   assert.deepEqual(options("desktop", "rewrite").map(m => m.id), ["2b", "4b"]);
-  assert.deepEqual(options("extension", "rewrite").map(m => m.id), ["2b"], "the extension doesn't download a rewriter");
+  assert.deepEqual(options("extension", "rewrite").map(m => m.id), ["2b", "4b"]);
   assert.equal(options("desktop", "read").length, 1);
   assert.deepEqual(options("desktop", "dictation").map(m => m.id), speech.filter(m => m.apps.includes("desktop")).map(m => m.id));
   for (const app of ["desktop", "extension"]) for (const use of ["grammar", "rewrite", "dictation", "read"]) {

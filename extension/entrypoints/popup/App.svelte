@@ -22,7 +22,7 @@
   let hostname = $state(""), enabled = $state(true), engine = $state("tagger");
   let sites = $state({ siteMode: "all" as "all" | "only", paused: [] as string[], onlySites: [] as string[] });
   let added = $state({ grammar: false, thorough: false }), counts = $state<{ fixes: number; suggestions: number; words: number } | null>(null), tabId: number | undefined;
-  let status = $state<{ running?: boolean; desktop?: boolean; rewriter?: boolean } | null>(null), memory = $state<{ capacity: number; free: number } | null>(null);
+  let status = $state<{ running?: boolean; desktop?: boolean; rewriter?: boolean; browserRewriter?: "2b" | "4b" | null } | null>(null), memory = $state<{ capacity: number; free: number } | null>(null);
   // The desktop app's status: present, it provides the model, and the popup shows and changes its choice.
   let desk = $state<Desk>({ present: false });
 

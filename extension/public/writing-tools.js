@@ -663,7 +663,8 @@ globalThis.NitpickyTools = (() => {
 
   // The worker or this computer's llama-server, for the three routes decoding needs (the worker adds the rewriter model's name).
   // "info" asks which rewriter model is loaded. Throws { missing: true } when there is none.
-  // `wrote` hears how many characters of a completion came, as they come (the worker tells this page: rewriteWords); false from it ends the request.
+  // `wrote` hears how many characters of a completion came, as they come (the worker tells this page: rewriteWords), and -1 while the model is still loading;
+  // false from it ends the request.
   const writing = new Map();
   let asked = 0;
   const rewriteWords = (id, n) => writing.get(id)?.(n) ?? false;
@@ -673,7 +674,7 @@ globalThis.NitpickyTools = (() => {
       if (wrote) writing.set(id, wrote);
       const reply = await chrome.runtime.sendMessage({ type: "nitpicky-rewrite", route, body, ...(wrote ? { id } : {}) }).finally(() => writing.delete(id));
       if (reply?.missing) throw Object.assign(new Error("rewriter model not installed"), { missing: true });
-      if (!reply || reply.error) throw new Error("rewriter failed");
+      if (!reply || reply.error) throw Object.assign(new Error("rewriter failed"), { cantStart: reply?.cantStart });
       return reply.json;
     }
     if (route === "info") { // the demo page: the models this computer's llama-server lists
@@ -911,12 +912,13 @@ globalThis.NitpickyTools = (() => {
     // The share written so far (opts.onShare): a passage's answers are about as long as it is, each of its tries. Rewrite more's tries can't be known.
     let behind = 0, length = 1, came = 0, share = 0, size = 1;
     const wrote = (n) => {
+      if (n < 0) { opts.onStarting?.(); return !shouldStop(); }
       came += n;
       const now = (behind + length * Math.min(0.95, came / (length * (mode === "best4" ? 4 : 1)))) / size;
       if (mode !== "force" && now > share) opts.onShare?.(share = now);
       return !shouldStop();
     };
-    const post = (route, body) => { if (shouldStop()) throw cancelled(); return (opts.post || llamaPost)(route, body, route === "/completion" ? wrote : undefined); };
+    const post = (route, body) => { if (shouldStop()) throw cancelled(); return (opts.post || llamaPost)(route, body, route === "info" ? undefined : wrote); };
     let amount = opts.amount;
     if (amount === undefined) amount = rewriterTraits((await post("info", {})).model).amount;
     const count = async (t) => { if (!countErrors) return null; try { return await countErrors(t); } catch { return null; } };
@@ -987,6 +989,7 @@ globalThis.NitpickyTools = (() => {
   const rewriteShare = (run, share, now = Date.now()) => ({ ...run, share: Math.max(run.share, share), first: run.first || { share, at: now } });
   // Its line. `more`: "Rewrite more", which looks for another version of the same words.
   const rewriteLine = (run, more = false, now = Date.now()) => {
+    if (run.starting && !run.share) return "Starting the rewriter…";
     const { left } = rewriteProgress(run, now), part = run.parts > 1 ? `part ${run.part} of ${run.parts}` : "";
     return `${more ? "Looking for a different version" : "Rewriting"}${part && (more ? ", " : " ") + part}…${left && ` ${left[0].toUpperCase()}${left.slice(1)}.`}`;
   };

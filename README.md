@@ -36,14 +36,14 @@ In the Windows app and the browser extension:
 
 You download these or turn them on separately:
 
-- **Rewriting:** suggests another wording for a passage you select. It runs in the Windows app, so the extension can only use it while the app is open. It sometimes drops a detail or changes the meaning, so read the result before you use it.
+- **Rewriting:** suggests another wording for a passage you select. The model is a 2 GB download, or 4.5 GB for the larger one. It sometimes drops a detail or changes the meaning, so read the result before you use it.
 - **Dictation:** types what you say, either exactly or without the "um"s and repeated words. It misses some spoken corrections, and we have only tested it with recordings and a synthetic voice.
 - **Read aloud:** reads a selected passage in one of nine voices.
 - **Word lookup:** shows the meaning and synonyms of a word you double-click. It needs the internet.
 - **Find sources:** searches for papers related to a passage. It needs the internet.
 - **Other models:** use another grammar or rewriting model in place of ours, from a GGUF file or from Hugging Face. This is only in the Windows app.
 
-It doesn't check whole documents for structure or consistency, detect plagiarism, or work on phones, Mac or Linux.
+It doesn't check whole documents for structure or consistency, detect plagiarism, or work on phones. The app is for Windows only. We haven't tested the extension on Mac or Linux.
 
 ## Install
 

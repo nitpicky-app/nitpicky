@@ -174,13 +174,12 @@
       check("the second step asks about uses", text("h1")==="What will you use Nitpicky for?" && $$(".option").length===4);
       check("only writing starts checked", $$(".option .check:checked").map(el => el.closest("[data-use]").dataset.use).join()==="grammar");
       check("all cards show download and memory when used and a diagram", $$(".option").length === 4 && $$(".option").every(el=>el.textContent.includes("when used") && el.querySelector(".diagram") && el.querySelector(".cost")));
-      check("Rewrite explains what runs it", /desktop app.*llama-server/.test(text('[data-use="rewrite"]')));
+      check("Rewrite needs nothing but its own download", !/desktop app|llama-server/.test(text('[data-use="rewrite"]')) && /2 GB/.test(text('[data-use="rewrite"] .cost')) && !$('[data-use="rewrite"] .needs'), text('[data-use="rewrite"]'));
       check("cards have an icon and the diagram, with no description paragraph, and the description is for screen readers", $$(".option").every(el => el.querySelector(".badge svg") && el.querySelector(".diagram") && !el.querySelector(".desc") && el.querySelector(".sr")?.textContent.length > 40) && $$(".option .chip").length >= 8);
-      check("the rewrite card's one chip says the desktop app, and the long sentence is in its tooltip", text('[data-use="rewrite"] .needs').includes("Uses the desktop app") && /llama-server/.test($('[data-use="rewrite"] .needs .chip').title));
-      // The model chooser: only the grammar card has one here (the extension doesn't download a rewriter, dictation and the voice are one model each).
+      // The model chooser: grammar and the rewriter have one here (dictation and the voice are one model each).
       const chooser = (use) => $(`[data-use="${use}"] .chooser`), radios = (use) => $$(`[data-use="${use}"] .chooser input[type="radio"]`);
       const openNow = (use) => !!chooser(use)?.classList.contains("open") && !chooser(use).inert;
-      check("only Fix my writing has a chooser, and it is open because the card starts ticked", $$(".chooser").length === 1 && openNow("grammar") && !chooser("rewrite") && !chooser("dictation") && !chooser("read"));
+      check("Fix my writing and Rewrite have a chooser, open only on the card that starts ticked", $$(".chooser").length === 2 && openNow("grammar") && chooser("rewrite") && !openNow("rewrite") && radios("rewrite").map(r => r.value).join() === "2b,4b" && !chooser("dictation") && !chooser("read"));
       check("it lists Standard, Light and Thorough, from the catalog, with Standard recommended", radios("grammar").map(r => r.value).join() === "standard,light,thorough" && text('[data-use="grammar"] .tag') === "Recommended" && !!$('[data-use="grammar"] .row .tag')?.closest(".row").querySelector('input[value="standard"]'));
       check("each row says its download and memory, and the group is named for the card", /948 MB.*2\.9 GB when used/.test(text('[data-use="grammar"] .row')) && $('[data-use="grammar"] [role="radiogroup"]')?.getAttribute("aria-label") === "Model for Fix my writing");
       check("the page is in our font at its own size, not Chrome's 75% Segoe UI for extension pages", /^"?Nitpicky UI/.test(getComputedStyle(document.body).fontFamily) && getComputedStyle(document.body).fontSize === "14px", getComputedStyle(document.body).fontFamily + " " + getComputedStyle(document.body).fontSize);

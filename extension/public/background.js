@@ -1,6 +1,6 @@
 // The only places text can go, all allowed by the manifest: the grammar model in this browser, the desktop app's copy of it on this
-// computer (127.0.0.1, only while that app runs), the optional Rewriter
-// model on a local llama-server, Crossref when the writer has turned on source lookups and clicks Find sources, and a dictionary, one word at a time,
+// computer (127.0.0.1, only while that app runs), the Rewriter in this browser, in that app or
+// on a local llama-server, Crossref when the writer has turned on source lookups and clicks Find sources, and a dictionary, one word at a time,
 // if word lookup is turned on, and Nitpicky's own feedback server when the writer has turned on "Share suggestions" (feedback.js). The read-aloud voice runs here on this computer too.
 importScripts("writing-tools.js", "model-catalog.js", "memory.js", "feedback.js", "speed-test.js", "dictation-route.js");
 let wordList; // word-list.json and word-labels.json, read once while this worker lives
@@ -50,8 +50,41 @@ async function readCompletion(response, wrote = () => {}) {
 let opening = null;
 async function offscreenPage() {
   if (await chrome.offscreen.hasDocument()) return;
-  opening ??= chrome.offscreen.createDocument({ url: "offscreen.html", reasons: ["AUDIO_PLAYBACK", "WORKERS", "USER_MEDIA"], justification: "Plays pronunciations, runs the grammar model and the optional read-aloud voice, and records the microphone while dictation is on." }).finally(() => { opening = null; });
+  opening ??= chrome.offscreen.createDocument({ url: "offscreen.html", reasons: ["AUDIO_PLAYBACK", "WORKERS", "USER_MEDIA"], justification: "Plays pronunciations, runs the grammar model, the rewriter and the read-aloud voice, and records the microphone while dictation is on." }).finally(() => { opening = null; });
   await opening;
+}
+
+// The rewriter in this browser (rewriter-engine.js): the one picked in Settings, else the one that was added; null when there is none.
+async function browserRewriter() {
+  const { REWRITER, REWRITER_4B } = NitpickyCatalog, { rewriter } = await chrome.storage.local.get({ rewriter: "2b" });
+  const folder = await modelsFolder().catch(() => null);
+  for (const w of rewriter === "4b" ? [REWRITER_4B, REWRITER] : [REWRITER, REWRITER_4B]) {
+    const size = w.size.toLowerCase();
+    if (await folder?.getDirectoryHandle(`rewriter-${size}`).then((f) => f.getFileHandle(w.file)).catch(() => null)) return { size, file: w.file };
+  }
+  return null;
+}
+// One of its requests. wrote hears how many characters came (-1 while the model loads); `signal` ends it.
+async function askBrowserRewriter(model, route, body, wrote, signal) {
+  await offscreenPage();
+  return new Promise((resolve, reject) => {
+    const port = chrome.runtime.connect({ name: "nitpicky-rewriter" });
+    const end = (settle, value) => { settle(value); port.disconnect(); };
+    signal.addEventListener("abort", () => end(reject, new Error("stopped")));
+    port.onDisconnect.addListener(() => reject(new Error("the rewriter's page closed")));
+    port.onMessage.addListener((m) => { if ("wrote" in m) wrote(m.wrote); else if (m.error) end(reject, Object.assign(new Error(m.error), { cantStart: m.cantStart })); else end(resolve, m.json); });
+    port.postMessage({ model, route, body });
+  });
+}
+// Where rewrites are made: the server that lists a rewriter (the desktop app's or the writer's own), else this browser. A closed port takes Windows about 2 s
+// to refuse, so once this browser has answered, the ports aren't asked again for a while, unless the desktop app is seen.
+let rewritesHere = 0;
+async function findRewriter() {
+  const own = await browserRewriter();
+  if (own && Date.now() - rewritesHere < 5 * MINUTE && !deskKept?.value?.present) return { own };
+  const model = (await serverModels(own ? AbortSignal.timeout(DESKTOP_WAIT) : undefined).catch(() => [])).find((m) => /nitpicky-rewriter/i.test(m.id));
+  rewritesHere = model ? 0 : Date.now();
+  return model ? { model } : { own };
 }
 
 async function playRecording(url, prefetch, playback, tabId) {
@@ -576,8 +609,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     reply();
     return;
   }
-  if (message.type === "nitpicky-add-model") {  // the summary's button, while there is no model
-    chrome.tabs.create({ url: "setup.html#models" });
+  if (message.type === "nitpicky-add-model") {  // the summary's button, or the rewrite card's, while there is no model
+    chrome.tabs.create({ url: message.use === "rewrite" ? "setup.html#rewriter" : "setup.html#models" });
     reply();
     return;
   }
@@ -599,11 +632,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   }
   if (message.type === "nitpicky-status") {
     (async () => {
-      // running, rewriter: only about llama-server, which the optional Rewriter model needs. desk: asked afresh.
-      const [all, desktopNow] = await Promise.all([serverModels(AbortSignal.timeout(DESKTOP_WAIT)).catch(() => null), desk(true)]);
+      // running, rewriter: only about llama-server (the desktop app's or the writer's own). browserRewriter: the one in this browser, "2b" or "4b". desk: asked afresh.
+      const [all, desktopNow, own] = await Promise.all([serverModels(AbortSignal.timeout(DESKTOP_WAIT)).catch(() => null), desk(true), browserRewriter()]);
       const { desktopAnswered: stored } = await chrome.storage.session.get({ desktopAnswered: 0 }).catch(() => ({}));
       const desktop = Date.now() - Math.max(desktopAnswered, stored || 0) < MINUTE;
-      reply({ desktop, desk: desktopNow, running: !!all, rewriter: !!all?.some((m) => /nitpicky-rewriter/i.test(m.id)) });
+      reply({ desktop, desk: desktopNow, running: !!all, rewriter: !!all?.some((m) => /nitpicky-rewriter/i.test(m.id)), browserRewriter: own?.size ?? null });
     })().catch(() => reply({ running: false, desk: { present: false } }));
     return true;
   }
@@ -613,18 +646,18 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     // /tokenize and /detokenize, and /apply-template for a person's own model; "info" says which rewriter is loaded. Nothing else can be asked here.
     const route = message.route || "/completion";
     if (!["/completion", "/tokenize", "/detokenize", "/apply-template", "info"].includes(route)) { reply({ error: true }); return; }
-    serverModels().catch(() => []).then(async (all) => {  // no server at all is the usual reason: the card then says to start the desktop app
-      const model = all.find((m) => /nitpicky-rewriter/i.test(m.id));
-      if (!model) return reply({ missing: true });
-      if (route === "info") return reply({ json: { model: model.id } });
+    findRewriter().then(async ({ model, own }) => {
+      if (!model && !own) return reply({ missing: true });
+      if (route === "info") return reply({ json: { model: model ? model.id : own.file } });
+      // The page that asked hears the words come, for its progress; once it no longer wants them (Stop) the request ends, and the computer is free again.
+      const stop = new AbortController(), tab = sender.tab?.id, listens = tab !== undefined && message.id;
+      const wrote = (n) => { if (listens) chrome.tabs.sendMessage(tab, { type: "nitpicky-rewrite-words", id: message.id, n }, { frameId: sender.frameId }).then((r) => { if (r?.go === false) stop.abort(); }).catch(() => {}); };
+      if (!model) return reply({ json: await askBrowserRewriter(own, route, message.body, wrote, stop.signal) });
       const body = JSON.stringify({ ...message.body, model: model.id, ...(route === "/completion" ? { stream: true } : {}) });
-      const stop = new AbortController(), tab = sender.tab?.id;
       const response = await fetch(`${SERVER}${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body, signal: stop.signal });
       if (!response.ok) throw new Error(String(response.status));
-      // The page that asked hears the words come, for its progress; once it no longer wants them (Stop) the request ends, and the computer is free again.
-      const wrote = (n) => { chrome.tabs.sendMessage(tab, { type: "nitpicky-rewrite-words", id: message.id, n }, { frameId: sender.frameId }).then((r) => { if (r?.go === false) stop.abort(); }).catch(() => {}); };
-      reply({ json: route === "/completion" ? await readCompletion(response, tab !== undefined && message.id ? wrote : undefined) : await response.json() });
-    }).catch(() => reply({ error: true }));
+      reply({ json: route === "/completion" ? await readCompletion(response, wrote) : await response.json() });
+    }).catch((error) => reply({ error: true, cantStart: error?.cantStart === true }));
     return true;
   }
   if (message.type === "nitpicky-word") {
