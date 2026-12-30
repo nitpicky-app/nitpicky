@@ -932,7 +932,7 @@ impl Spell {
         // the slip is no word anybody writes and nothing else is near its letters ("hurreidly": "hurriedly")
         let common = |x: &String| first_count(x) >= self.s.ratio_min * self.count(w).max(1.0) || w.strip_suffix('d').is_some_and(|stem| x.strip_suffix("ed") == Some(stem));
         let clear = |x: &String| self.count(w) <= CLEAR_COUNT && w.len() >= CLEAR_LEN && !x.contains(' ') && !x.ends_with(w) && typed[x] >= CLEAR_TYPED && !risky(w, x)
-            && found.iter().all(|y| y == x || one_stem(x, y) || typed[x] - typed[y] >= RARE_LEAD);
+            && found.iter().all(|y| y == x || typed[x] - typed[y] >= if one_stem(x, y) { 0.0 } else { RARE_LEAD });
         let nearest = |rare: bool| ranked.iter().map(|r| r.1).filter(|x| common(x) != rare).max_by(|a, b| typed[a].total_cmp(&typed[b]).then_with(|| b.cmp(a)));
         if let Some(rare) = nearest(true) {
             if clear(rare) {
@@ -1184,6 +1184,13 @@ impl Spell {
 
     pub fn known(&self, w: &str) -> bool {
         self.words.contains(w) || self.lower.contains(&w.to_lowercase())
+    }
+
+    /// "HEllo", "THe": shift held too long on an everyday word. The word as it was meant, or None ("PCs" and "PhDs" are right).
+    fn two_capitals(&self, word: &str, opens: bool) -> Option<String> {
+        let (b, w) = (word.as_bytes(), word.to_lowercase());
+        let held = b.len() > 2 && b[..2].iter().all(u8::is_ascii_uppercase) && b[2..].iter().all(u8::is_ascii_lowercase) && !(b.len() == 3 && b[2] == b's');
+        (held && self.words.contains(&w) && self.count(&w) >= 200.0).then(|| if opens { format!("{}{}", &word[..1], &w[1..]) } else { w })
     }
 
     /// The dictionary holds `w` exactly as written (spell.dictionary()[0]): "Johnson" is in it as a name, "johnson" is not.
@@ -1478,6 +1485,10 @@ impl Spell {
                 continue; // dialect: "livin'", "talkin" is the writer's spelling
             }
             if self.sw.names && word.starts_with(|c: char| c.is_ascii_uppercase()) && after_title(&chars[..start]) {
+                continue;
+            }
+            if let Some(replacement) = self.two_capitals(word, opens_sentence(&chars[..start])) {
+                out.push(Edit { start, end, replacement });
                 continue;
             }
             let w = word.to_lowercase();

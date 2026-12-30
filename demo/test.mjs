@@ -46,6 +46,16 @@ try {
     await check("every underline sits on its card's words", async () => assert.deepEqual(await page.eval(`[...document.querySelectorAll("mark")].map((m) => m.textContent)`), await page.eval(`[...document.querySelectorAll("li del")].map((d) => d.textContent)`)));
     await check("the underlines line up with the text", async () => assert.ok(await page.eval(`(() => { const a = document.querySelector("textarea"), m = document.querySelector(".marks"); return Math.abs(a.scrollHeight - m.scrollHeight) < 2 && a.clientWidth === m.clientWidth; })()`)));
     await check("choosing another model checks again with it", async () => { for (const m of ["Standard", "Thorough"]) { const began = Date.now(); await page.eval(`document.querySelector("[value=${m.toLowerCase()}]").click()`); await open(); await done(m); await shot(`1-${m}`); console.log("    ", m, Date.now() - began, "ms", await count(), "suggestions"); } });
+    await check("every example fills the box and is checked: mistakes in all but the one without", async () => {
+      for (const m of ["Light", "Standard", "Thorough"]) {
+        if (!(await page.eval(`document.querySelector("[value=${m.toLowerCase()}]").checked`))) { await page.eval(`document.querySelector("[value=${m.toLowerCase()}]").click()`); await open(); await done(m); }
+        for (const title of await page.eval("Object.keys(EXAMPLES).reverse()")) {  // the first one last: the checks below go on with it
+          await page.click(title); assert.equal(await value(), await page.eval(`EXAMPLES[${JSON.stringify(title)}]`)); await done(m);
+          const n = await count(); console.log("    ", m, title, n, JSON.stringify(await page.eval(`[...document.querySelectorAll("li p:first-child")].map((p) => [...p.childNodes].map((c) => c.textContent.trim()).filter(Boolean).join(">")).join(" | ")`)));
+          if (title === "No mistakes") assert.equal(n, 0, `${m}: ${n} in the text without mistakes`); else assert.ok(n >= 4, `${m}, ${title}: ${n}`);
+        }
+      }
+    });
     await check("Accept changes the text", async () => { const n = await count(); await press("Accept"); await done("Thorough"); assert.match(await value(), /^Me and Priya have been/); assert.equal(await count(), n - 1); });
     await check("Dismiss leaves the text and the suggestion stays away", async () => { const before = await value(), n = await count(); await press("Dismiss"); assert.equal(await count(), n - 1); await page.eval("check()"); await done("Thorough"); assert.equal(await value(), before); assert.equal(await count(), n - 1); });
     await check("Accept all", async () => { await page.click("Accept all"); await done("Thorough"); assert.equal(await count(), 0); assert.match(await page.text(), /Nothing to fix here/); await shot("2-accepted"); });

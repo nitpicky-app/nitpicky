@@ -794,7 +794,8 @@ struct Phrase {
 struct Lists {
     phrases: Vec<(String, String, HashMap<String, String>)>,
     #[serde(rename = "name-capitals")]
-    names: Vec<(String, String, HashMap<String, String>)>,
+    name_capitals: Vec<(String, String, HashMap<String, String>)>,
+    names: String,
     patterns: PatternRows,
 }
 #[derive(serde::Deserialize)]
@@ -810,12 +811,19 @@ fn lists() -> Lists {
 static PHRASES: LazyLock<HashMap<String, Vec<Phrase>>> = LazyLock::new(|| {
     let mut table: HashMap<String, Vec<Phrase>> = HashMap::new();
     let lists = lists();
-    for (rule, rows) in [("phrases", lists.phrases), ("name-capitals", lists.names)] {
+    for (rule, rows) in [("phrases", lists.phrases), ("name-capitals", lists.name_capitals)] {
         for (wrong, right, cond) in rows {
             let wrong: Vec<String> = wrong.split(' ').map(str::to_string).collect();
             let cond = cond.into_iter().map(|(k, v)| (k, v.split(' ').map(str::to_string).collect())).collect();
             table.entry(wrong[0].clone()).or_default().push(Phrase { wrong, right, cond, rule });
         }
+    }
+    for name in lists.names.split(", ") {
+        let wrong: Vec<String> = name.to_lowercase().split(' ').map(str::to_string).collect();
+        table.entry(wrong[0].clone()).or_default().push(Phrase { wrong, right: name.to_string(), cond: HashMap::new(), rule: "phrases" });
+    }
+    for rows in table.values_mut() {
+        rows.sort_by_key(|p| std::cmp::Reverse(p.wrong.len())); // "visual studio code" before "visual studio"
     }
     table
 });
@@ -823,14 +831,14 @@ static PHRASE_WORD: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?<![{WC}@#
 static SMALL_I: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?<![{WC}'’@#/.-])i(?![{WC}@#/.-])")));
 
 /// Edits, each with its rule's id, for the switches phrases and name_capitals over the sentence `src`. A phrase keeps its first letter's capital, or takes the one an edit of
-/// `others` gives the same place. Names get theirs only in text that uses capitals (`caps`) and has no small "i".
+/// `others` gives the same place. A row that only gives capitals ("new zealand") is for text that uses them (`caps`) and has no small "i".
 pub fn phrase_edits(rules: &Rules, src: &str, caps: bool, others: &[Edit]) -> Vec<(Edit, &'static str)> {
     if !(rules.phrases || rules.name_capitals) || code_tokens(src) >= 2 {
         return Vec::new();
     }
     let m = masked(src);
     let idx = Idx::new(&m);
-    let names = rules.name_capitals && caps && !SMALL_I.is_match(&m).unwrap_or(false);
+    let capitals = caps && !SMALL_I.is_match(&m).unwrap_or(false);
     let words: Vec<(String, usize, usize)> = PHRASE_WORD.find_iter(&m).flatten().map(|w| (w.as_str().to_lowercase().replace('’', "'"), w.start(), w.end())).collect();
     let mut out = Vec::new();
     let mut end = 0;
@@ -841,7 +849,7 @@ pub fn phrase_edits(rules: &Rules, src: &str, caps: bool, others: &[Edit]) -> Ve
         }
         for p in PHRASES.get(w).map_or(&[][..], Vec::as_slice) {
             let n = p.wrong.len();
-            if !(if p.rule == "name-capitals" { names } else { rules.phrases }) || i + n > words.len() || !words[i..i + n].iter().zip(&p.wrong).all(|(a, b)| a.0 == *b)
+            if !(if p.rule == "name-capitals" { rules.name_capitals } else { rules.phrases }) || !capitals && p.right.to_lowercase() == p.wrong.join(" ") || i + n > words.len() || !words[i..i + n].iter().zip(&p.wrong).all(|(a, b)| a.0 == *b)
                 || words[i..i + n].windows(2).any(|g| !m[g[0].2..g[1].1].chars().all(|c| c == ' ' || c == '\t')) {
                 continue;
             }
@@ -870,6 +878,9 @@ pub fn phrase_edits(rules: &Rules, src: &str, caps: bool, others: &[Edit]) -> Ve
             let small = !caps && p.right.starts_with('I') && p.wrong[0].starts_with('i');
             let replacement = if cap { p.right[..1].to_uppercase() + &p.right[1..] } else if small { format!("i{}", &p.right[1..]) } else { p.right.clone() };
             let replacement = if old.contains('’') { replacement.replace('\'', "’") } else { replacement };
+            if replacement == old {
+                continue; // "on Hugging Face" has its capitals
+            }
             out.push((Edit { start, end: idx.at(e), replacement }, p.rule));
             end = e;
             break;

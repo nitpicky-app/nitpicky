@@ -20,6 +20,8 @@
 <label class="model"><input type="radio" name="model" value="thorough"><b>Thorough</b><span>For essays, 1.9 GB</span></label>
 </fieldset>
 
+<div class="examples"><span>Examples</span></div>
+
 <div class="desk">
 <div class="sheet">
 <div class="write"><div class="marks" aria-hidden="true"></div><textarea aria-label="Your text" spellcheck="false" autocomplete="off" autocapitalize="off" maxlength="2000"></textarea></div>
@@ -45,7 +47,13 @@
 <script>
 const $ = (s) => document.querySelector(s);
 const area = $("textarea"), marks = $(".marks"), list = $("ul"), status = $("output"), none = $(".none"), all = $(".all"), get = $(".get"), fetchIt = $(".fetch"), bar = $("progress");
-const EXAMPLE = "Me and Priya has been working on the festival since march, and their is still alot to do. The tents was suppose to arrive on friday but nobody knows were they are. I could of ordered them earlier, honestly.\n\nStill. Best team I've ever had.";
+const EXAMPLES = {
+  "Note to a friend": "Me and Priya has been working on the festival since march, and their is still alot to do. The tents was suppose to arrive on friday but nobody knows were they are. I could of ordered them earlier, honestly.\n\nStill. Best team I've ever had.",
+  "Chat message": "helo! sorry im runing late, my bus never came. did you allready order? i'll be their in ten minuets",
+  "Work email": "Hi Sarah,\n\nThanks for you're email. I has attached the report you asked for, but the numbers for May is still missing. Could you sent them to me before Friday?\n\nBest,\nTom",
+  "Essay": "The number of people who works from home have grown quickly since 2020. This effects how cities plan there transport, and many companies is still deciding what it means for their office's.",
+  "No mistakes": "Still raining. Of course it is. And me without an umbrella. Anyway, soup for dinner, blanket, bad TV. Can't complain.",
+};
 const DISMISSED = new Set();
 let found = [], timer, engine, ready = false, asked = 0, name = "", size = 0;
 
@@ -152,7 +160,10 @@ document.querySelectorAll("[name=model]").forEach((r) => (r.onchange = start));
 all.onclick = () => { accept(found); area.focus(); };
 $(".clear").onclick = () => { area.value = ""; area.focus(); check(); };
 addEventListener("resize", () => draw("done"));
-area.value = EXAMPLE; start();
+for (const [title, words] of Object.entries(EXAMPLES)) {
+  const b = document.createElement("button"); b.type = "button"; b.textContent = title; b.onclick = () => { area.value = words; found = []; draw("wait"); check(); area.focus({ preventScroll: true }); }; $(".examples").append(b);
+}
+area.value = EXAMPLES["Note to a friend"]; start();
 document.fonts?.ready.then(() => { area.style.height = "auto"; area.style.height = `${area.scrollHeight}px`; });
 </script>
 </body>
