@@ -182,7 +182,7 @@
   <ListPage title="Your words" {onback}>
     <fieldset disabled={busy}>
       <h2>Spelling</h2>
-      <DialectChoice {s} disabled={busy} {save} />
+      <DialectChoice {s} disabled={busy} comma {save} />
 
       <h2>Words and rules</h2>
       <button class="row" id="open-words" type="button" onclick={() => onpage("words")}><span>Added words{count(s.dictionary)}</span><span class="go"><Icon name="chevron" size={16} /></span></button>

@@ -923,13 +923,13 @@ mod tests {
     #[test]
     fn rule_overrides_round_trip_and_unknown_ones_are_dropped_on_load() {
         let path = folder("rules").join("settings.json");
-        let s = Settings { rules: [("cap1".to_string(), false), ("capitals".to_string(), true)].into(), ..Settings::default() };
+        let s = Settings { rules: [("cap1".to_string(), false), ("oxford-comma".to_string(), true)].into(), ..Settings::default() };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), (s.clone(), None));
         assert!(!s.rule_set().on("cap1"));
-        assert!(s.rule_set().on("capitals"));
+        assert!(s.rule_set().on("oxford-comma"));
         // A removed or renamed rule, and an override equal to the default, are ignored with no notice; the file loads.
-        fs::write(&path, r#"{"rules": {"cap1": false, "no-such-rule": false, "spelling": true, "capitals": "yes"}, "paused": true}"#).unwrap();
+        fs::write(&path, r#"{"rules": {"cap1": false, "no-such-rule": false, "spelling": true, "oxford-comma": "yes"}, "paused": true}"#).unwrap();
         let (loaded, notice) = load(&path);
         assert_eq!((&loaded.rules, loaded.paused, notice), (&[("cap1".to_string(), false)].into(), true, None));
         // Not an object at all: no overrides, the rest of the file still loads.

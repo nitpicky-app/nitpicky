@@ -131,9 +131,9 @@ if (IS_NODE) {
   assert.strictEqual(R.effective(flipped)[first], !R.DEFAULTS[first]);
   assert.ok(!("no-such-rule" in R.effective(flipped)));
   assert.strictEqual(R.on(flipped, first), !R.DEFAULTS[first]);
-  assert.strictEqual(R.on(undefined, "capitals"), false, "capitals is the rule that is off as shipped");
+  assert.strictEqual(R.on(undefined, "oxford-comma"), false, "a rule that is off as shipped");
   assert.strictEqual(R.on(undefined, "spelling-dialect"), true, "spelling-dialect is on as shipped");
-  assert.strictEqual(R.on({ capitals: true }, "capitals"), true);
+  assert.strictEqual(R.on({ "oxford-comma": true }, "oxford-comma"), true);
   assert.strictEqual(R.on(null, "cap1"), true);
   const h = R.rulesHash(flipped);
   assert.match(h, /^[0-9a-f]{8}$/);
@@ -188,8 +188,8 @@ if (IS_NODE) {
     assert.strictEqual(L.keyOf("Fix teh thing.", { cap1: false }, false), `${tag}Fix teh thing.`, "tag, separator, sentence");
     assert.strictEqual(L.keyOf("Fix teh thing.", {}, false), "Fix teh thing.", "no changed rule: the key is the sentence");
     // the rule "capitals" reads whether the sentence follows a stop: a second sentence is asked with it, and only then
-    await settle("I went. Fix teh thing.", { capitals: true });
-    assert.ok(asked.some((a) => a.sentence === "Fix teh thing." && a.afterStop === true), "afterStop goes out for the sentence after a stop");
+    await settle("I went.\nfix teh thing.", {});
+    assert.ok(asked.some((a) => a.sentence === "fix teh thing." && a.afterStop === true), "afterStop goes out for the sentence after a stop");
     // the voice filters read the writer's rules
     assert.strictEqual(L.suggestions("I wanna go home now please.", "I want to go home now please.").length, 0, "formal-tone on: a casual word isn't formalized");
     assert.strictEqual(L.suggestions("I wanna go home now please.", "I want to go home now please.", { "formal-tone": false }).length, 1, "formal-tone off: it is");

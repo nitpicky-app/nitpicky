@@ -145,13 +145,14 @@ fn stage_text<'a>(text: &'a str, breaks: &[usize], references: bool) -> &'a str 
 /// overrides is never served, and a sentence that only moved after a stop is not asked again.
 fn key_of(rules: &RuleSet, after_stop: bool, sentence: &str) -> String {
     static UNENDED: std::sync::LazyLock<fancy_regex::Regex> = std::sync::LazyLock::new(|| fancy_regex::Regex::new(r"[\p{L}\p{N}_][^\p{L}\p{N}_.?!,;:\x{2026}]*$").unwrap());
-    let reads = rules.on("capitals") || UNENDED.is_match(sentence).unwrap_or(false);
+    let small = sentence.trim_start_matches(['"', '\'', '(']).starts_with(|c: char| c.is_ascii_lowercase());
+    let reads = (rules.on("capitals") && small) || UNENDED.is_match(sentence).unwrap_or(false);
     format!("{:x}\u{1}{}\u{1}{sentence}", rules.hash(), u8::from(after_stop && reads))
 }
 
-/// Whether the text before character `start` ends in . ? or ! (and closing marks) and a space: case_rules' `after_stop` (easy_merge STOP).
+/// Whether the text before character `start` ends in . ? or ! and a space: case_rules' `after_stop` (easy_merge STOP).
 fn follows_stop(text: &str, start: usize) -> bool {
-    static STOP: std::sync::LazyLock<fancy_regex::Regex> = std::sync::LazyLock::new(|| fancy_regex::Regex::new(r#"[.!?]["')\]]*\s+$"#).unwrap());
+    static STOP: std::sync::LazyLock<fancy_regex::Regex> = std::sync::LazyLock::new(|| fancy_regex::Regex::new(r"[.!?]\s+$").unwrap());
     let before: String = text.chars().take(start).collect();
     STOP.is_match(&before).unwrap_or(false)
 }

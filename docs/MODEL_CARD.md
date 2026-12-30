@@ -2,7 +2,7 @@
 
 This card covers the four grammar models in Nitpicky's browser extension and desktop app: how accurate they are, what they cost to run, how they were trained and where they fall short.
 
-[The models](#the-four-models) • [Scores](#all-models-same-tests) • [Everyday mistakes](#everyday-mistakes) • [How it works](#how-it-works) • [Rules](#the-55-rules) • [Training](#training) • [What didn't work](#what-we-tried-that-didnt-work) • [Dictation](#dictation) • [Limits](#limits)
+[The models](#the-four-models) • [Scores](#all-models-same-tests) • [Everyday mistakes](#everyday-mistakes) • [How it works](#how-it-works) • [Rules](#the-57-rules) • [Training](#training) • [What didn't work](#what-we-tried-that-didnt-work) • [Dictation](#dictation) • [Limits](#limits)
 
 ## The four models
 
@@ -133,10 +133,10 @@ One sentence is checked at a time, when you pause typing. Every change becomes a
 - **Small checks inside the main model:** 58 sets of sound-alike words, possessive apostrophes, and punctuation in long sentences.
 - **Slip detector and word check (Standard and Thorough).** A distilroberta-base model that reads the whole message and catches real words that are wrong in context, like "will" for "well". On the desktop, a second detector finds missing small words in Standard. Long messages are read paragraph by paragraph, and very long ones may not be read to the end.
 - **Spelling.** Word lists and word counts, used only when it is sure which word was meant. Words you added are never changed.
-- **Rules.** The 55 rules below.
+- **Rules.** The 57 rules below.
 - **Filters.** They drop edits that add AI-sounding words, make casual text formal, change too much of a sentence, or change its meaning, such as adding a "not" or moving it to another tense.
 
-### The 55 rules
+### The 57 rules
 
 Both apps share one list, in three groups. Each rule has a switch under Customize rules.
 
@@ -163,25 +163,27 @@ Both apps share one list, in three groups. Each rule has a switch under Customiz
 | Long run-on sentences | Adds a full stop or comma inside a very long sentence where it is sure one belongs. | on | both apps |
 | Long sentence suggestions | Suggests where to break a very long sentence that has no clear break. | on | both apps |
 
-**Extra fixes (15)**
+**Extra fixes (17)**
 
 | Rule | What it does | Default | Where |
 |---|---|---|---|
 | Capital at the start | Capitalizes the first word of your message when the rest of your writing uses normal capitals. | on | both apps |
-| Capitals after full stops | Capitalizes a lowercase i and the first word after a full stop, in text that otherwise uses capitals. | off | both apps |
+| Capitals after full stops | Capitalizes a lowercase i and the first word after a full stop, in text that otherwise uses capitals. | on | both apps |
 | Spaces around brackets | Adds the missing spaces around a bracketed phrase, like word (a few words) word. | on | both apps |
 | Titles like Dr. and Mr. | Writes dr, mr, mrs and ms before a name as Dr., Mr., Mrs. and Ms. | on | both apps |
 | Wrong past tenses and plurals | Fixes forms like layed and runned that follow the regular pattern but are wrong, and he don't and I seen (he doesn't, I saw). | on | both apps |
 | Semicolon for an apostrophe | Fixes a semicolon typed instead of an apostrophe, like that;s. | on | both apps |
 | Apostrophe in dont, im, cant | Gives the apostrophe back in words like dont, im and cant before any other check touches them, so im becomes I'm. Text with no capital letters is left alone. | on | both apps |
 | Common slips: anyway to, some one, with out | Fixes about 100 common slips from a fixed list, like is there anyway to, some one and with out. It leaves the words alone where they can be right, like every one of them. | on | both apps |
-| Capitals in names: gmail, youtube, pdf | Gives well-known names and abbreviations their capitals, such as Gmail, YouTube and PDF. Text with no capital letters is left alone. | off | both apps |
+| Capitals in names: gmail, iphone, pdf | Gives well-known names and abbreviations their capitals, such as Gmail, iPhone and PDF. Text with no capital letters is left alone. | on | both apps |
 | Words split by a stray space | Joins a word that a stray space has split, like shoul dn't. | on | both apps |
 | Too instead of to | Fixes too written for to before a verb, as in want too go, and of written for off after a verb, as in turn of the lights. | on | both apps |
 | Doubled small words | Removes a doubled small word like the the or to to. | on | both apps |
 | That instead of than | Fixes that written for than after a comparison, like more that 50. | on | both apps |
 | Stray quotation mark | Removes a lone quotation mark left after the end of a sentence. | on | both apps |
 | Spelling of your dialect | Changes a spelling from another English (colour in US, color in UK) to the one in your dialect. Pick the dialect in Settings. | on | both apps |
+| Add the comma before the last “and” in a list | Writes eggs, milk, and bread where you left the last comma out. Settings has the same choice. | off | both apps |
+| Take out the comma before the last “and” in a list | Writes eggs, milk and bread where you put a comma before the last item. Settings has the same choice. | off | both apps |
 
 **Keeps your voice (25)**
 
@@ -209,7 +211,7 @@ Both apps share one list, in three groups. Each rule has a switch under Customiz
 | Casual tone | Keeps contractions and casual words instead of making them formal. | on | both apps |
 | Your own words | Fixes your words without swapping one for a different word. | on | both apps |
 | Capitals only on sentences | Gives the first word a capital only when the text reads as a sentence, not as a label or list item. | on | both apps |
-| A or an when unsure | Leaves a or an alone before words people say both ways, like historic, or before an acronym or number. | on | both apps |
+| A or an | Uses a or an by the sound of the next word (an hour, a university), and leaves them alone before words people say both ways, like historic. | on | both apps |
 | Repeated words that can be right | Removes a repeated word only when it is a small word like the or to, never one that can be right, like that that. | on | both apps |
 | Comma after however and similar | Adds a comma after however, meanwhile and similar words only where one belongs. | on | both apps |
 

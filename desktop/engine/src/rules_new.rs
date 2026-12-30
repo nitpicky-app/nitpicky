@@ -4,7 +4,7 @@
 //!   in the sentence merge (grammar.rs): semi and split (`pre_edits`, before the spelling layer), the gates (b) a/an, (c) repeated words,
 //!     (d) discourse-marker commas (`edit_gated`, on every model edit), and too (`too_fix`, a text step on the merged sentence)
 //!   in the text stage (text_stage.rs): gate (a), a capital only on something that reads as a sentence (`reads_as_sentence`)
-//! Flag 9 (capitals) stays off and is not ported.
+//!   in the spelling layer (spell.rs): capitals, after a full stop and for a lone i
 //!
 //! Credit: the ideas for the over-regularized forms, the sentence test, the a/an sound test, the repeated-word homograph test and the
 //! discourse-marker part-of-speech test follow how Harper (Automattic, harper-core, Apache License 2.0, https://github.com/Automattic/harper)
@@ -19,8 +19,8 @@ use crate::edit::Edit;
 use crate::provenance::Trace;
 use crate::spell::Spell;
 use fancy_regex::Regex;
-use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{LazyLock, OnceLock};
 
 /// The ten switches (rules_new.RULES). Flag 9 (capitals) is not one of them: it stays off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +46,9 @@ pub struct Rules {
     pub than: bool,
     /// The spelling-dialect fix (dialect_fix), the last text step. On by default; the writer can turn it off.
     pub spelling_dialect: bool,
+    /// The comma before the last "and" of a list (oxford): always, or never. Both off by default; the writer picks one in Settings.
+    pub oxford_comma: bool,
+    pub no_oxford_comma: bool,
 }
 
 impl Default for Rules {
@@ -64,11 +67,11 @@ impl Rules {
         Rules { bracket: sw.bracket, title: sw.title, overreg: sw.overreg, gate_cap: sw.gate_cap, gate_an: sw.gate_an, gate_repeat: sw.gate_repeat,
                 gate_comma: sw.gate_comma, semi: sw.semi, split: sw.split, too: sw.too, contractions_missing_apostrophe: sw.contractions_missing_apostrophe && sw.contractions, // the older toggle "contractions" is its parent
                 dup: sw.dup, than: sw.than, phrases: sw.phrases, name_capitals: sw.name_capitals,
-                spelling_dialect: sw.spelling_dialect }
+                spelling_dialect: sw.spelling_dialect, oxford_comma: sw.oxford_comma, no_oxford_comma: sw.no_oxford_comma }
     }
 
     pub fn all(on: bool) -> Rules {
-        Rules { bracket: on, title: on, overreg: on, gate_cap: on, gate_an: on, gate_repeat: on, gate_comma: on, semi: on, split: on, too: on, contractions_missing_apostrophe: on, dup: on, than: on, phrases: on, name_capitals: on, spelling_dialect: on }
+        Rules { bracket: on, title: on, overreg: on, gate_cap: on, gate_an: on, gate_repeat: on, gate_comma: on, semi: on, split: on, too: on, contractions_missing_apostrophe: on, dup: on, than: on, phrases: on, name_capitals: on, spelling_dialect: on, oxford_comma: false, no_oxford_comma: false }
     }
 
     /// rules_new.only: exactly these on (tests and scoring).
@@ -92,6 +95,8 @@ impl Rules {
                 "dup" => r.dup = true,
                 "than" => r.than = true,
                 "spelling_dialect" => r.spelling_dialect = true,
+                "oxford_comma" => r.oxford_comma = true,
+                "no_oxford_comma" => r.no_oxford_comma = true,
                 other => panic!("no such rule: {other}"),
             }
         }
@@ -172,7 +177,7 @@ pub fn bracket_space(text: &str) -> String {
         }
         let (s, e) = (idx.at(whole.start()), idx.at(whole.end()));
         let glued = GLUED.find(&chars_str(&mchars[..s])).ok().flatten().map(|g| g.as_str().to_string());
-        if inner.starts_with(QUOTES) || glued.is_some_and(|g| g.contains(['.', '_']) || CODE_WORDS.contains(&g.to_lowercase().as_str())) {
+        if inner.starts_with(QUOTES) || glued.is_some_and(|g| g.contains(['.', '_']) || g.as_bytes().windows(2).any(|p| p[0].is_ascii_lowercase() && p[1].is_ascii_uppercase()) || CODE_WORDS.contains(&g.to_lowercase().as_str())) {
             continue; // pasted code: print("a b"), obj.f(a b)
         }
         // Python's `\S+$` (as the JS keeps it): `$` also matches before one final newline, so "word\n(two words)" reads "word"
@@ -441,11 +446,162 @@ pub fn apply_text_traced(rules: &Rules, lang: &Lang, src: &str, out: &str, diale
         out = over_regular(lang, &out);
         trace.step(&out, Some("overreg"));
     }
+    if rules.gate_an && code_tokens(&out) < 2 {
+        out = articles(lang, &out);
+        trace.step(&out, Some("gate-an"));
+    }
+    for (on, always, id) in [(rules.oxford_comma, true, "oxford-comma"), (rules.no_oxford_comma, false, "no-oxford-comma")] {
+        if on && code_tokens(&out) < 2 {
+            out = oxford(&out, always);
+            trace.step(&out, Some(id));
+        }
+    }
     if rules.spelling_dialect {
         out = dialect_fix(rules, &out, dialect);
         trace.step(&out, Some("spelling-dialect"));
     }
     out
+}
+
+/// nitpicky_model/oxford.py fix: the comma before the last "and" or "or" of a list (always), or none. The word lists are "oxford" in phrases.json.
+pub fn oxford(text: &str, always: bool) -> String {
+    let (mut out, mut last) = (String::new(), 0);
+    for c in OXFORD_CONJ.captures_iter(text).flatten() {
+        let (Some(m), Some(comma)) = (c.get(0), c.get(1)) else { continue };
+        if comma.as_str().is_empty() != always || !in_list(text, m.start(), m.end(), always) {
+            continue;
+        }
+        out += &text[last..m.start()];
+        out += if always { "," } else { "" };
+        last = comma.end();
+    }
+    out + &text[last..]
+}
+
+static OXFORD: LazyLock<HashMap<String, HashSet<String>>> = LazyLock::new(|| {
+    lists().oxford.into_iter().map(|(k, v)| { let sep = if k == "pairs" { ',' } else { ' ' }; let set = v.split(sep).map(str::to_string).collect(); (k, set) }).collect()
+});
+static OXFORD_CONJ: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(,?) (?:and|or) (?=[{WC}])")));
+static LIST_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"[\p{L}\p{N}]+(?:['.-][\p{L}\p{N}]+)*"));
+const LIST_STOPS: &str = ".;:!?()[]{}\"“”\n—–/|*`";
+
+/// oxford.py in_list: whether text[start..end], " and " or " or " with or without its comma, stands before the last of three or more short items.
+fn in_list(text: &str, start: usize, end: usize, always: bool) -> bool {
+    let has = |w: &str, sets: &[&str]| sets.iter().any(|s| OXFORD[*s].contains(w));
+    let any = |ws: &[String], sets: &[&str]| ws.iter().any(|w| has(w, sets));
+    let words = |s: &str| -> Vec<String> { LIST_WORD.find_iter(&s.replace('’', "'")).flatten().map(|m| m.as_str().to_string()).collect() };
+    let low = |s: &str| -> Vec<String> { words(s).iter().map(|w| w.to_lowercase()).collect() };
+    let upper = |w: &str| w.chars().next().is_some_and(char::is_uppercase);
+    let digit = |w: &str| w.starts_with(|c: char| c.is_ascii_digit());
+    let stops = |c: char| LIST_STOPS.contains(c);
+    let from = text[..start].char_indices().rev().nth(399).map_or(0, |(i, _)| i);
+    let before = &text[from..start];
+    let Some(comma) = before.rfind(',') else { return false };
+    let Some(said) = before[comma + 1..].strip_prefix(' ') else { return false };
+    if said.is_empty() || said.contains(stops) || said.trim() != said || said.split(' ').count() > 4 {
+        return false;
+    }
+    // Up to eight words after it, and the comma that may follow
+    let after = &text[end..];
+    let (mut at, mut n) = (0, 0);
+    while n < 8 {
+        let len = after[at..].find(|c: char| c.is_whitespace() || c == ',' || stops(c)).unwrap_or(after.len() - at);
+        if len == 0 {
+            break;
+        }
+        at += len;
+        n += 1;
+        if !after[at..].starts_with(' ') {
+            break;
+        }
+        at += 1;
+    }
+    let (tail, tail_comma) = (&after[..at], after[at..].starts_with(','));
+    let head = &before[..comma];
+    let head = head.rfind(stops).map_or(head, |i| &head[i + head[i..].chars().next().map_or(0, char::len_utf8)..]);
+    let parts: Vec<&str> = head.split(", ").collect();
+    let near = parts[parts.len() - 1];
+    let (item, prev, last, first) = (words(said), words(near), words(tail), low(parts[0]));
+    if item.is_empty() || prev.is_empty() || last.is_empty() || first.is_empty() || item.len() > 4 {
+        return false;
+    }
+    let middle: Vec<Vec<String>> = parts[1..].iter().map(|p| low(p)).collect();
+    let (li, lp, ll) = (low(said), low(near), low(tail));
+    let many = parts.len() > 1 && middle.iter().all(|p| p.len() <= 4); // four items or more: surely a list
+    let (a, b, second) = (li[0].as_str(), ll[0].as_str(), ll.get(1).map_or("", String::as_str));
+    let (end1, prev1, prev_up) = (li[li.len() - 1].as_str(), lp[lp.len() - 1].as_str(), upper(&prev[prev.len() - 1]));
+    let and_or = |ws: &[String]| ws.iter().any(|w| w == "and" || w == "or");
+    let lp_has = |w: &str| lp.iter().any(|x| x == w);
+    // What follows is a clause, or the list goes on
+    if has(b, &["subject", "links", "finite"]) && !(b == "i" && upper(&item[0]) && prev_up) { // "Tom, Mary and I"
+        return false;
+    }
+    if has(b, &["preps"]) && a != b || has(b, &["goes_on"]) || b == "so" && !(many && matches!(second, "on" | "forth")) {
+        return false;
+    }
+    if second == "that" || !many && has(second, &["finite", "subject"]) && !has(second, &["plural_verbs"]) {
+        return false;
+    }
+    let upto = ll.len().min(if many { 2 } else { 4 });
+    if and_or(&ll[1.min(upto)..upto]) || and_or(&li) || and_or(&lp[lp.len().saturating_sub(3)..]) || tail_comma && ll.len() <= 4 {
+        return false;
+    }
+    // The item before it is no item: a clause, an opening word, a phrase, half of a pair ("bread and butter"), a date
+    if has(a, &["subject", "links", "finite"]) || any(&li, &["clause"]) {
+        return false;
+    }
+    if has(a, &["preps", "openers"]) && a != b && !lp_has(a) || has(&format!("{end1} {b}"), &["pairs"]) || matches!(end1, "go" | "come" | "try" | "sure") {
+        return false;
+    }
+    if said.contains(|c: char| c.is_ascii_digit()) && (digit(a) || digit(prev1) || has(prev1, &["months"]) || any(&li, &["months"])) {
+        return false;
+    }
+    if has(end1, &["months"]) && !has(prev1, &["months"]) {
+        return false;
+    }
+    if middle.iter().any(|p| p.len() == 2 && p[0] == "of" && p[1] == "course" || p.len() == 1 && (has(&p[0], &["openers"]) || p[0].ends_with("ly"))) { // "what, exactly, ham and eggs"
+        return false;
+    }
+    if any(&li, &["objects"]) && !any(&lp, &["objects"]) {
+        return false;
+    }
+    // The items don't match each other
+    if (has(a, &["numbers"]) || has(b, &["numbers"])) && !(many || has(a, &["numbers"]) && has(&lp[0], &["numbers"])) {
+        return false;
+    }
+    if !many {
+        if matches!(b, "his" | "her" | "their" | "its") && !has(a, &["dets"]) || matches!(a, "never" | "not" | "very") || a != b && has(&lp[0], &["preps"]) && parts.len() > 1 {
+            return false;
+        }
+        if any(&li[1..], &["preps"]) || has(a, &["dets"]) && !(has(b, &["dets"]) && any(&lp, &["dets"])) {
+            return false;
+        }
+        if any(&lp[lp.len().saturating_sub(5)..], &["few"]) || matches!(a, "a" | "an" | "my") && prev1.ends_with('s') && !lp_has(a) { // "two pets, a cat and a dog"
+            return false;
+        }
+    }
+    if matches!(b, "more" | "less" | "most") && !lp.iter().any(|w| matches!(w.as_str(), "more" | "less" | "most") || w.ends_with("er")) {
+        return false;
+    }
+    if ["ing", "ly"].iter().any(|e| a.ends_with(e) && a.chars().count() > 4 && !lp.iter().any(|w| w.ends_with(e))) { // "He smiled, laughing and waving"
+        return false;
+    }
+    // Names after a common noun explain it ("my sisters, Anna and Beth"); a name and its verb ("a day later, Tom closed the shop and left")
+    if upper(&item[0]) && !prev_up && (upper(&last[0]) || item.len() > 1 && !upper(&item[1])) {
+        return false;
+    }
+    if !always && upper(&last[0]) && !upper(&item[0]) {
+        return false;
+    }
+    // An opening phrase before the list ("On Monday, John and Mary"), unless it has its own subject ("At the store we bought eggs, milk and bread")
+    if parts.len() == 1 {
+        let f = first[0].as_str();
+        let opens = has(f, &["openers", "preps", "links", "months"]) || f.ends_with("ly") || f.ends_with("ing") && f != "bring" && !a.ends_with("ing");
+        if opens && (has(f, &["conditions"]) || !any(&first[1..], &["subject"])) || first.len() == 1 && f == "please" {
+            return false;
+        }
+    }
+    true
 }
 
 // ---------------------------------------------------------------------------------------------- spelling dialect
@@ -511,21 +667,59 @@ pub fn reads_as_sentence(line: &str) -> bool {
 // ---------------------------------------------------------------------------------------------- gate (b): a / an by sound
 const H_EITHER: [&str; 8] = ["histor", "hotel", "herb", "homage", "habitual", "heroic", "hysteri", "hereditary"]; // pronounced or not
 const H_SILENT: [&str; 5] = ["hour", "honest", "honor", "honour", "heir"];
-const YOO: [&str; 17] = ["uni", "unan", "use", "usu", "uti", "ute", "uk", "ubiq", "ura", "uri", "uro", "usi", "uta", "eu", "ew", "one", "once"]; // a "y" or "w" sound
-const NOT_YOO: [&str; 3] = ["unin", "unim", "unid"];
+const YOO: [&str; 32] = ["uni", "unanim", "use", "usa", "usu", "uti", "ute", "uk", "ubiq", "ura", "uri", "uro", "usi", "uta", "eu", "ew", "one", "once", "uto", "ouij", "oaxa", "usb", "usc", "usd", "usp", "uss", "utc", "ufo", "uhf", "ucl", "url", "uv"]; // a "y" or "w" sound
+const NOT_YOO: [&str; 7] = ["unin", "unim", "unid", "uniro", "onero", "euler", "ewok"];
+const SPELLED: [&str; 9] = ["SUV", "HIV", "LED", "SOS", "SEO", "NYC", "MIT", "HOA", "FAA"]; // said letter by letter, though they could be words
+const ONSETS: [&str; 14] = ["FL", "FR", "RH", "SC", "SH", "SK", "SL", "SM", "SN", "SP", "SQ", "SR", "ST", "SW"];
+
+/// an 8, an 11, an 18 and an 18,000 ("18" is cut at the comma); 1100 and 1800 are said both ways.
+fn number_a_an(digits: &str) -> Option<&'static str> {
+    let teen = digits.starts_with("11") || digits.starts_with("18");
+    if digits.starts_with('8') || digits.len() != 4 && digits.len() % 3 == 2 && teen {
+        return Some("an");
+    }
+    if digits.len() == 4 && teen { None } else { Some("a") }
+}
+
+/// By the name of the first letter ("an FBI agent", "a US company"); None when the letters could be read as a word ("SAT", "NATO").
+fn acronym_a_an(t: &str) -> Option<&'static str> {
+    let first = t.chars().next()?;
+    if "AEIO".contains(first) {
+        return if t.len() > 2 && YOO.iter().any(|p| t.to_lowercase().starts_with(p)) { None } else { Some("an") };
+    }
+    if first == 'U' {
+        return if t.len() < 6 { Some("a") } else { None };
+    }
+    if !"FHLMNRSX".contains(first) {
+        return Some("a");
+    }
+    let vowel = |c: char| "AEIOUY".contains(c);
+    let spelled = t.len() == 1 || SPELLED.contains(&t) || t != "SQL" && !t.contains(vowel) || !t[1..].starts_with(vowel) && !ONSETS.iter().any(|p| t.starts_with(p));
+    if spelled { Some("an") } else { None }
+}
 static ALNUM_RUN: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z0-9]+"));
 
 /// "a" or "an" by the first sound of `word` (cut at the first non-alphanumeric character), or None when it is ambiguous: an acronym
 /// (all capitals), a number, a single letter, or a word like "historic" / "herb" that people say both ways.
 pub fn a_an(word: &str) -> Option<&'static str> {
     let tok = ALNUM_RUN.find(word).ok().flatten()?.as_str();
-    let upper = tok.chars().any(|c| c.is_ascii_uppercase()) && !tok.chars().any(|c| c.is_ascii_lowercase());
-    if tok.starts_with(|c: char| c.is_ascii_digit()) || tok.len() == 1 || upper {
-        return None;
+    if tok.starts_with(|c: char| c.is_ascii_digit()) {
+        return number_a_an(&tok[..tok.find(|c: char| !c.is_ascii_digit()).unwrap_or(tok.len())]);
+    }
+    let caps = tok.find(|c: char| c.is_ascii_lowercase()).unwrap_or(tok.len());
+    if tok.len() == 1 || caps == tok.len() || caps > 1 && tok.as_bytes()[1].is_ascii_uppercase() {
+        return acronym_a_an(if tok.len() == 1 { tok.to_uppercase() } else { tok[..caps].to_string() }.as_str()); // "MRI", "MRIs", "MSc"
+    }
+    let b = tok.as_bytes();
+    if b[0].is_ascii_lowercase() && !b[1].is_ascii_lowercase() { // "iPhone", "mRNA", "f1"
+        return acronym_a_an(&tok[..1].to_uppercase());
     }
     let w = tok.to_lowercase();
     let starts = |list: &[&str]| list.iter().any(|p| w.starts_with(p));
-    if starts(&H_EITHER) {
+    let vowel = |c: char| "aeiouy".contains(c);
+    if w.starts_with('x') && !w[1..].starts_with(vowel) { // "xbox"
+        Some("an")
+    } else if starts(&H_EITHER) || !w.chars().take_while(char::is_ascii_lowercase).any(vowel) { // "nth", "mr", "ssDNA"
         None
     } else if starts(&H_SILENT) {
         Some("an")
@@ -536,6 +730,49 @@ pub fn a_an(word: &str) -> Option<&'static str> {
     } else {
         Some("a")
     }
+}
+
+static ARTICLE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r#"(?<![{WC}'’@\#/.*(\[$<&+=–—-])([Aa]n?) ["“'‘]?([A-Za-z0-9]+)(?=(.?))"#)));
+static ARTICLE_WORDS: LazyLock<HashMap<String, HashSet<String>>> =
+    LazyLock::new(|| lists().a_an.into_iter().map(|(k, v)| (k, v.split(' ').map(str::to_string).collect())).collect());
+
+/// rules_new.py articles(): "a hour" -> "an hour", "an unique" -> "a unique" in the final text, where the sound is sure. Silent where the "a" may be a letter or a
+/// slip for "and" ("a and b", "option a", "cats an dogs"), before a word the dictionary lacks, and in a line of another language.
+pub fn articles(lang: &Lang, text: &str) -> String {
+    let masked = MASK.replace_all(text, |c: &fancy_regex::Captures<'_, str>| "\0".repeat(c[0].len())).into_owned(); // as many bytes: the places are the text's own
+    let has = |list: &str, w: &str| ARTICLE_WORDS[list].contains(w);
+    let (mut out, mut last) = (String::new(), 0);
+    for c in ARTICLE.captures_iter(&masked).flatten() {
+        let (Some(art), Some(tok)) = (c.get(1), c.get(2)) else { continue };
+        let (at, art, tok) = (art.start(), art.as_str(), tok.as_str());
+        let (low, dash, before) = (tok.to_lowercase(), c.get(3).is_some_and(|m| m.as_str() == "-"), masked[..at].trim_end_matches(' '));
+        let Some(want) = a_an(tok).filter(|w| *w != art.to_lowercase()) else { continue };
+        let roman = low.trim_end_matches(|c: char| c.is_ascii_digit());
+        if !roman.is_empty() && roman.chars().all(|c| "ivx".contains(c)) || has("either", &low) || !dash && (tok.len() == 1 || has("before", &low)) {
+            continue;
+        }
+        let prev = before[before.trim_end_matches(|c: char| c.is_ascii_alphabetic()).len()..].to_lowercase();
+        if has("after", &prev) || art == "an" && has("slip", &prev) {
+            continue;
+        }
+        let upper = |c: Option<char>| c.is_some_and(|c| c.is_ascii_uppercase());
+        if art.starts_with('A') && (!before.is_empty() && !before.ends_with(['.', '!', '?', ':', '\n', '"', '“']) || upper(tok.chars().next()) && !upper(tok.chars().last())) {
+            continue;
+        }
+        if tok.len() > 1 && tok[1..].bytes().all(|b| b.is_ascii_lowercase()) && tok.as_bytes()[0].is_ascii_alphabetic()
+            && (!lang.spell.known(tok) || tok.len() > 3 && low.ends_with('s') && lang.spell.known(&low[..low.len() - 1])) { // a name nobody knows; "an dogs"
+            continue;
+        }
+        let line = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..];
+        if lang.spell.foreign_share(line.split('\n').next().unwrap_or(""), APOS_FOREIGN_SHARE) {
+            continue;
+        }
+        out += &text[last..at];
+        out += &art[..1];
+        out += &want[1..];
+        last = at + art.len();
+    }
+    out + &text[last..]
 }
 
 // ---------------------------------------------------------------------------------------------- gate (c): repeated words
@@ -625,7 +862,7 @@ pub fn edit_gated(rules: &Rules, src: &str, e: &Edit) -> bool {
     let (old, new) = (chars_str(&chars[s..t]), e.replacement.as_str());
     if rules.gate_an && a_or_an(&old) && a_or_an(new) && old.trim().to_lowercase() != new.trim().to_lowercase() {
         if let Some(c) = NEXT_WORD.captures(&chars_str(&chars[t..])).ok().flatten() {
-            if a_an(c.get(1).unwrap().as_str()).is_none() {
+            if a_an(c.get(1).unwrap().as_str()) != Some(new.trim().to_lowercase().as_str()) {
                 return true;
             }
         }
@@ -796,11 +1033,19 @@ struct Lists {
     #[serde(rename = "name-capitals")]
     name_capitals: Vec<(String, String, HashMap<String, String>)>,
     names: String,
+    recase: String,
     patterns: PatternRows,
+    oxford: HashMap<String, String>,
+    #[serde(rename = "a-an")]
+    a_an: HashMap<String, String>,
 }
 #[derive(serde::Deserialize)]
 struct PatternRows {
     words: HashMap<String, String>,
+    keep: Vec<String>,
+    be: String,
+    #[serde(rename = "be-before")]
+    be_before: String,
     rows: Vec<[String; 4]>,
 }
 
@@ -821,6 +1066,9 @@ static PHRASES: LazyLock<HashMap<String, Vec<Phrase>>> = LazyLock::new(|| {
     for name in lists.names.split(", ") {
         let wrong: Vec<String> = name.to_lowercase().split(' ').map(str::to_string).collect();
         table.entry(wrong[0].clone()).or_default().push(Phrase { wrong, right: name.to_string(), cond: HashMap::new(), rule: "phrases" });
+    }
+    for name in lists.recase.split(", ") {
+        table.entry(name.to_lowercase()).or_default().push(Phrase { wrong: vec![name.to_lowercase()], right: name.to_string(), cond: HashMap::new(), rule: "recase" });
     }
     for rows in table.values_mut() {
         rows.sort_by_key(|p| std::cmp::Reverse(p.wrong.len())); // "visual studio code" before "visual studio"
@@ -849,7 +1097,7 @@ pub fn phrase_edits(rules: &Rules, src: &str, caps: bool, others: &[Edit]) -> Ve
         }
         for p in PHRASES.get(w).map_or(&[][..], Vec::as_slice) {
             let n = p.wrong.len();
-            if !(if p.rule == "name-capitals" { rules.name_capitals } else { rules.phrases }) || !capitals && p.right.to_lowercase() == p.wrong.join(" ") || i + n > words.len() || !words[i..i + n].iter().zip(&p.wrong).all(|(a, b)| a.0 == *b)
+            if !(if p.rule == "name-capitals" { rules.name_capitals } else { rules.phrases }) || p.rule != "recase" && !capitals && p.right.to_lowercase() == p.wrong.join(" ") || i + n > words.len() || !words[i..i + n].iter().zip(&p.wrong).all(|(a, b)| a.0 == *b)
                 || words[i..i + n].windows(2).any(|g| !m[g[0].2..g[1].1].chars().all(|c| c == ' ' || c == '\t')) {
                 continue;
             }
@@ -857,13 +1105,17 @@ pub fn phrase_edits(rules: &Rules, src: &str, caps: bool, others: &[Edit]) -> Ve
             let after = words.get(i + n);
             let old = &m[s..e];
             let (upper, lower) = (old.contains(|c: char| c.is_ascii_uppercase()), old.contains(|c: char| c.is_ascii_lowercase()));
-            if if p.rule == "name-capitals" { upper } else { upper && !lower && old.len() > 1 } {
+            if if p.rule == "name-capitals" { upper } else { upper && !lower && old.len() > 1 || p.rule == "recase" && (!upper || p.right == p.right.to_uppercase() && old[1..].contains(|c: char| c.is_ascii_uppercase())) } {
                 continue;
             }
             let gap = m[if i > 0 { words[i - 1].2 } else { 0 }..s].trim();
             let prev = gap.chars().last().map(String::from).unwrap_or_else(|| if i > 0 { words[i - 1].0.clone() } else { "^".into() });
-            if p.rule == "phrases" && n == 1 && i > 0 && gap.is_empty() && old.starts_with(|c: char| c.is_ascii_uppercase()) && !p.right.starts_with(char::is_uppercase) {
-                continue; // a capital after another word: a name ("a Trane furnace")
+            let inside = old.as_bytes().windows(2).any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase());
+            if p.rule == "phrases" && n == 1 && !p.right.starts_with(char::is_uppercase) && (i > 0 && gap.is_empty() && old.starts_with(|c: char| c.is_ascii_uppercase()) || inside) {
+                continue; // a capital after another word or inside it: a name ("a Trane furnace", "inFront")
+            }
+            if n == 2 && p.right == p.wrong.concat() && m[words[i + 1].1..].starts_with(|c: char| c.is_ascii_uppercase()) {
+                continue; // "Watch Dogs", "Mail Boxes Etc": a name, not a word in two pieces
             }
             let gap = m[e..after.map_or(m.len(), |a| a.1)].trim();
             let next = gap.chars().next().map(String::from).unwrap_or_else(|| after.map_or("$".into(), |a| a.0.clone()));
@@ -876,12 +1128,17 @@ pub fn phrase_edits(rules: &Rules, src: &str, caps: bool, others: &[Edit]) -> Ve
             let cap = old.starts_with(|c: char| c.is_ascii_uppercase()) || others.iter().any(|o| o.start == start && o.replacement.starts_with(char::is_uppercase));
             // in all-lowercase text the writer's "i" stays
             let small = !caps && p.right.starts_with('I') && p.wrong[0].starts_with('i');
-            let replacement = if cap { p.right[..1].to_uppercase() + &p.right[1..] } else if small { format!("i{}", &p.right[1..]) } else { p.right.clone() };
+            let own = p.right.trim_start_matches(|c: char| c.is_ascii_lowercase()); // "iPhone" and "macOS" stay so at the start of a sentence
+            let replacement = if p.rule == "recase" || own.len() < p.right.len() && own.starts_with(|c: char| c.is_ascii_uppercase()) { p.right.clone() } else if cap { p.right[..1].to_uppercase() + &p.right[1..] } else if small { format!("i{}", &p.right[1..]) } else { p.right.clone() };
             let replacement = if old.contains('’') { replacement.replace('\'', "’") } else { replacement };
             if replacement == old {
                 continue; // "on Hugging Face" has its capitals
             }
-            out.push((Edit { start, end: idx.at(e), replacement }, p.rule));
+            let stop = idx.at(e);
+            if replacement.to_lowercase() == old.to_lowercase() && others.iter().any(|o| o.start <= start && stop <= o.end && o.end - o.start > stop - start && o.replacement.contains(&replacement)) {
+                continue; // "contributor of netflix" -> "to Netflix": that edit has the capitals too
+            }
+            out.push((Edit { start, end: stop, replacement }, if p.rule == "recase" { "phrases" } else { p.rule })); // recase: "Iphone", "Pdf"
             end = e;
             break;
         }
@@ -894,18 +1151,140 @@ pub fn phrase_edits(rules: &Rules, src: &str, caps: bool, others: &[Edit]) -> Ve
     out
 }
 
-/// phrases.json's "patterns" (see rules_new.py patterns): the pattern and its replacement
-static PATTERNS: LazyLock<(regex::RegexSet, Vec<(Regex, String)>)> = LazyLock::new(|| {
+/// One row of phrases.json's "patterns" (see rules_new.py patterns): the pattern without its look-arounds and the pattern itself, both built the first
+/// time they are needed, and its fix.
+struct Row {
+    pattern: String,
+    quick: OnceLock<regex::Regex>,
+    full: OnceLock<Regex>,
+    right: String,
+}
+
+struct Patterns {
+    rows: Vec<Row>,
+    by_word: HashMap<String, Vec<usize>>, // the rows a word calls for (key_words)
+    always: Vec<usize>,
+}
+
+static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
     let table = lists().patterns;
-    let edge = format!("(?-i:(?<![{WC}'-])(?=[{WC}'-])|(?<=[{WC}'-])(?![{WC}'-]))"); // -i: case changes nothing here, and folding every letter is slow to build
-    let rows: Vec<(String, String)> = table.rows.into_iter().map(|[pattern, right, ..]| {
-        (table.words.iter().fold(pattern, |p, (name, words)| p.replace(&format!("{{{name}}}"), words)), right)
-    }).collect();
-    let quick = regex::RegexSetBuilder::new(rows.iter().map(|(p, _)| without_looks(p))).case_insensitive(true).size_limit(1 << 28).build().expect("the patterns without their look-arounds");
-    (quick, rows.into_iter().map(|(p, right)| (re(&format!("(?i){}", p.replace('~', &edge))), right)).collect())
+    let mut out = Patterns { rows: Vec::new(), by_word: HashMap::new(), always: Vec::new() };
+    for (i, [pattern, right, ..]) in table.rows.into_iter().enumerate() {
+        let pattern = table.words.iter().fold(pattern, |p, (name, words)| p.replace(&format!("{{{name}}}"), words));
+        match key_words(&pattern) {
+            Some(keys) => for w in keys.into_iter().collect::<HashSet<_>>() {
+                out.by_word.entry(w).or_default().push(i);
+            },
+            None => out.always.push(i),
+        }
+        out.rows.push(Row { pattern, quick: OnceLock::new(), full: OnceLock::new(), right });
+    }
+    out
 });
 
-/// A pattern without its look-arounds and word edges: it matches wherever the pattern does, and one quick pass can try them all at once.
+/// rules_new.py key_words(): words of which one stands in every sentence the pattern fits (the rarest-looking part), or None.
+fn key_words(pattern: &str) -> Option<Vec<String>> {
+    let p: Vec<char> = pattern.chars().collect();
+    let cost = |ws: &[String]| ws.iter().map(|w| [0, 40, 40, 12, 4].get(w.len()).copied().unwrap_or(1)).sum::<usize>();
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '\'' || c == '-';
+    let starts = |i: usize, s: &str| s.chars().enumerate().all(|(k, c)| p.get(i + k) == Some(&c));
+    let space = |i: usize| p.get(i) == Some(&' ') && !matches!(p.get(i + 1), Some('?' | '*' | '{')); // a space that must be there
+    let set_end = |i: usize| i + p[i..].iter().position(|&c| c == ']').expect("a closed set") + 1;
+    let (mut best, mut edge, mut i): (Option<Vec<String>>, bool, usize) = (None, false, 0);
+    while i < p.len() {
+        let mut j = i;
+        let ws: Option<Vec<String>>;
+        if p[i] == '(' {
+            let mut depth = 0;
+            loop {
+                match p[j] { '(' => depth += 1, ')' => depth -= 1, _ => {} }
+                j = if p[j] == '[' { set_end(j) } else { j + 1 };
+                if depth == 0 {
+                    break;
+                }
+            }
+            if ["(?=", "(?!", "(?<=", "(?<!"].iter().any(|look| starts(i, look)) {
+                edge |= p[i..j].iter().collect::<String>() == "(?<=^)";
+                i = j;
+                continue;
+            }
+            let inside: String = p[i + if starts(i, "(?:") { 3 } else { 1 }..j - 1].iter().collect();
+            let list: Vec<String> = inside.split('|').map(String::from).collect();
+            // each a word, or words after one another
+            let words = |w: &String| {
+                let (first, rest) = w.split_once(' ').map_or((w.as_str(), None), |(a, b)| (a, Some(b)));
+                !first.is_empty() && first.chars().all(plain) && rest.is_none_or(|r| !r.is_empty() && r.chars().all(|c| plain(c) || c == ' '))
+            };
+            ws = list.iter().all(words).then_some(list);
+        } else if plain(p[i]) {
+            while j < p.len() && plain(p[j]) {
+                j += 1;
+            }
+            ws = Some(vec![p[i..j].iter().collect()]);
+        } else if p[i] == '|' {
+            return None;
+        } else if p[i] == '[' {
+            edge = false;
+            i = set_end(i);
+            continue;
+        } else {
+            edge = p[i] == '~' || p[i] == '^' || space(i);
+            i += 1;
+            continue;
+        }
+        if let Some(ws) = ws.filter(|_| edge && (p.get(j) == Some(&'~') || space(j) || starts(j, "(?= *[."))) {
+            let ws: Vec<String> = ws.iter().map(|w| w.split(' ').next().unwrap_or("").to_lowercase()).collect();
+            if best.as_ref().is_none_or(|b| cost(&ws) < cost(b)) {
+                best = Some(ws);
+            }
+        }
+        edge = false;
+        i = j;
+    }
+    best
+}
+
+static WORDISH: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(&format!("[{WC}'-]+")).expect("WORDISH"));
+
+fn pattern_edge() -> String {
+    format!("(?-i:(?<![{WC}'-])(?=[{WC}'-])|(?<=[{WC}'-])(?![{WC}'-]))") // -i: case changes nothing here, and folding every letter is slow to build
+}
+
+static KEEP: LazyLock<Vec<Regex>> = LazyLock::new(|| lists().patterns.keep.iter().map(|p| re(&format!("(?i){}", p.replace('~', &pattern_edge())))).collect());
+static BE: LazyLock<[Regex; 2]> = LazyLock::new(|| [lists().patterns.be, lists().patterns.be_before].map(|p| re(&format!("(?i){}", p.replace('~', &pattern_edge())))));
+static BE_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:is|are|was|were|am|be|been)\b|'(?:s|re|m)\b"));
+static MARK_OPENS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"\s[.!?][{WC}]")));
+static MARK_JOINED: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?:^|\S)[.!?][{WC}]")));
+
+/// rules_new.py held(): no edit (characters) changes what a "keep" pattern finds (its group 1, if it has one: "iff", "effect change"), nor joins a word to a
+/// mark that opens the next one ("in .NET" -> "in.NET"), nor leaves a sentence without its "is" ("My feet are cold" -> "My feet cold"), nor takes
+/// the capital from its first word.
+pub fn held(src: &str, start: usize, end: usize, replacement: &str) -> bool {
+    let text = src.replace('’', "'");
+    let idx = Idx::new(&text);
+    let kept = |p: &Regex| p.captures_iter(&text).flatten().any(|c| c.get(c.len() - 1).is_some_and(|m| start < idx.at(m.end()) && idx.at(m.start()) < end));
+    if KEEP.iter().any(kept) {
+        return true;
+    }
+    let old: String = text.chars().skip(start).take(end - start).collect();
+    if start == 0 && end > 1 && old.starts_with(char::is_uppercase) && replacement == src.chars().take(end).collect::<String>().to_lowercase() {
+        return true;
+    }
+    if replacement.split_whitespace().count() < old.split_whitespace().count() && !BE_WORD.is_match(&replacement.replace('’', "'")).unwrap_or(false) && BE[0].captures_iter(&text).flatten().any(|c| {
+            let m = c.get(1).unwrap();
+            let to = idx.at(m.end());
+            start <= idx.at(m.start()) && to <= end && end <= to + 1 && !BE[1].is_match(&text[..m.start()]).unwrap_or(false)
+        }) {
+        return true;
+    }
+    let chars: Vec<char> = src.chars().collect();
+    let part = |a: usize, b: usize| chars_str(&chars[a.min(chars.len())..b.min(chars.len())]);
+    let after = part(end, end + 2);
+    let before = if start > 0 { part(start - 1, start) } else { " ".into() };
+    MARK_OPENS.is_match(&(part(start, end) + &after)).unwrap_or(false) && MARK_JOINED.is_match(&(before + replacement + &after)).unwrap_or(false)
+}
+
+/// A pattern without its look-arounds and word edges: it matches wherever the pattern does, and is far quicker to build.
 fn without_looks(pattern: &str) -> String {
     let (mut out, mut rest) = (String::new(), pattern);
     while let Some(c) = rest.chars().next() {
@@ -929,6 +1308,7 @@ fn without_looks(pattern: &str) -> String {
 /// Builds the patterns now, so the first check doesn't wait for them.
 pub fn warm() {
     LazyLock::force(&PATTERNS);
+    LazyLock::force(&KEEP);
 }
 
 /// The table's patterns over the sentence `src` (`masked` is its masked text): each edit without the words it leaves as they are. The first pattern
@@ -939,19 +1319,29 @@ fn pattern_edits(masked: &str, src: &str) -> Vec<Edit> {
     let idx = Idx::new(&text);
     let slice = |g: fancy_regex::Match| chars[idx.at(g.start())..idx.at(g.end())].iter().collect::<String>();
     let mut out: Vec<Edit> = Vec::new();
-    let (quick, patterns) = &*PATTERNS;
-    for (pattern, right) in quick.matches(&text).iter().map(|i| &patterns[i]) {
+    let table = &*PATTERNS;
+    let low = text.to_lowercase();
+    let tries: BTreeSet<usize> = table.always.iter().chain(WORDISH.find_iter(&low).filter_map(|w| table.by_word.get(w.as_str())).flatten()).copied().collect();
+    for Row { pattern, quick, full, right } in tries.into_iter().map(|i| &table.rows[i]) {
+        if !quick.get_or_init(|| regex::RegexBuilder::new(&without_looks(pattern)).case_insensitive(true).build().expect("a pattern without its look-arounds")).is_match(&text) {
+            continue;
+        }
+        let pattern = full.get_or_init(|| re(&format!("(?i){}", pattern.replace('~', &pattern_edge()))));
         for m in pattern.captures_iter(&text).flatten() {
             let whole = m.get(0).unwrap();
             let old = slice(whole);
             if whole.as_str().contains('\0') || old.chars().count() > 1 && old.chars().any(char::is_uppercase) && !old.chars().any(char::is_lowercase) {
                 continue;
             }
-            let mut new = right.clone();
-            for g in 1..10 {
-                let key = format!("${g}");
-                if new.contains(&key) {
-                    new = new.replace(&key, &m.get(g).map(slice).unwrap_or_default());
+            // one pass, so that a "$5" the writer's own "50" makes ("$50") is not read as a group
+            let (mut new, mut rest) = (String::new(), right.chars().peekable());
+            while let Some(c) = rest.next() {
+                match rest.peek().and_then(|d| d.to_digit(10)).filter(|_| c == '$') {
+                    Some(g) => {
+                        rest.next();
+                        new += &m.get(g as usize).map(slice).unwrap_or_default();
+                    }
+                    None => new.push(c),
                 }
             }
             if old.starts_with(char::is_uppercase) {
@@ -986,8 +1376,10 @@ pub fn is_contraction_edit(src: &str, e: &Edit) -> bool {
     !old.contains([' ', ';']) && e.replacement != "off" && !in_irregular_table(&old.to_lowercase())
 }
 
-/// rules_new.py echoes(): a model's edit beside a table fix that only adds the fix's own words ("receipt incase" -> "receipt in" + "in case")
+/// rules_new.py echoes(): a model's edit beside a table fix that only adds the fix's own words ("receipt incase" -> "receipt in" + "in case") or only takes the "has" or "is"
+/// before it away ("has broke" -> "" + "broken")
 pub fn echoes(src: &str, e: &Edit, fixes: &[(Edit, &'static str)]) -> bool {
+    static NEXT_BE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*(?:always|often|never|usually|sometimes|rarely|still|also|really|just|already|both|all) (?:is|are|was|were)\b").unwrap());
     let words = |s: &str| -> Vec<String> {
         s.to_lowercase().split(|c: char| !(c.is_ascii_lowercase() || c == '\'')).filter(|w| !w.is_empty()).map(String::from).collect()
     };
@@ -999,6 +1391,25 @@ pub fn echoes(src: &str, e: &Edit, fixes: &[(Edit, &'static str)]) -> bool {
         }
     }
     let beside = |a: usize, b: usize| b >= a && b - a <= 1;
+    if e.replacement.trim().is_empty() && matches!(old.trim().to_lowercase().as_str(), "has" | "have" | "had" | "am" | "is" | "are" | "was" | "were")
+        && fixes.iter().any(|(f, _)| e.end <= f.start && src.chars().skip(e.end).take(f.start - e.end).collect::<String>().split_whitespace().count() <= 1)
+    {
+        return true;
+    }
+    if added.len() == 1 && words(&e.replacement).len() == words(&old).len() + 1 {
+        let rest: String = src.chars().skip(e.end).collect();
+        if matches!(added[0].as_str(), "is" | "are" | "was" | "were") && NEXT_BE.is_match(&rest).unwrap_or(false) {
+            return true;
+        }
+        let mut near = fixes.iter().map(|(f, _)| f).filter(|f| f.start >= e.end && src.chars().skip(e.end).take(f.start - e.end).collect::<String>().split_whitespace().count() <= 1);
+        if match added[0].as_str() {
+            "a" | "an" => near.any(|f| f.replacement.ends_with('s')),
+            "it" => near.any(|f| f.start - e.end <= 1),
+            _ => false,
+        } {
+            return true;
+        }
+    }
     !added.is_empty()
         && fixes.iter().any(|(f, _)| {
             let own = words(&f.replacement);
@@ -1350,11 +1761,30 @@ pub fn too_fix(rules: &Rules, lang: &Lang, out: &str) -> String {
 // ---------------------------------------------------------------------------------------------- dup, than (text steps on the merged sentence)
 static DUP: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)(?<![{WC}'’@#/.-])([{WC}]+)((?: \1)+)(?![{WC}'’@/-])")));
 /// never doubled on purpose ("see how how many"); not "when" ("say when when ready") or "who" ("Doctor Who who")
-const DUP_ALSO: [&str; 6] = ["how", "why", "where", "which", "whose", "whom"];
+const DUP_ALSO: &[&str] = &["how", "why", "where", "which", "whose", "whom", "been", "are", "have", "be", "would", "not", "what", "was", "were", "has", "can", "could", "should", "will", "might", "must", "does", "other", "who", "if", "being", "just", "because", "before", "any", "get", "both", "after", "through", "given", "most", "since", "whether", "without", "behind", "while", "every", "also", "during", "it's", "each", "until", "around", "against", "one", "some", "them", "between", "like", "make", "said", "knows", "thing", "people", "under", "against", "another", "barely", "hardly", "nearly", "almost", "already", "maybe", "perhaps", "even", "usually", "sometimes", "finally", "suddenly", "eventually", "recently", "actually", "probably", "definitely"];
+/// Before one of these (up to five words back) a doubled "in" or "on" may be right: "turn it on on Monday".
+const PARTICLE_VERBS: &str = "log logs logged logging sign signs signed signing turn turns turned turning switch switches switched switching hand hands handed handing come comes came coming go goes went going look looks looked looking take takes took taken taking stand stands stood standing check checks checked checking fill fills filled filling bring brings brought bringing move moves moved moving get gets got getting gotten let lets letting break breaks broke broken breaking give gives gave given giving call calls called calling stop stops stopped stopping drop drops dropped dropping put puts putting keep keeps kept keeping stay stays stayed staying hold holds held holding hang hangs hung hanging pull pulls pulled pulling plug plugs plugged plugging tune tunes tuned kick kicks kicked kicking set sets setting fit fits fitted sleep sleeps slept sleeping live lives lived living join joins joined joining cash type types typed typing step steps stepped stepping walk walks walked walking run runs ran running drive drives drove driving fly flies flew flying settle settles settled settling zoom zooms zoomed zooming tap taps tapped tapping dive dives dived diving press pressed push pushed lock locks locked locking pass passes passed passing carry carries carried start started creep creeps lay lays laid load loads loaded try tries tried trying build built sit sits sat sitting bed breakfast";
+
+/// Whether the doubled word `w` is a slip; `before`: the text up to it, `rest`: its copies (rules_new.py dup_word).
+fn dup_word(w: &str, before: &str, rest: &str) -> bool {
+    if w == "in" || w == "on" {
+        let low = before.to_lowercase();
+        let last: Vec<&str> = low.split(|c: char| !(c.is_ascii_lowercase() || c == '\'')).filter(|v| !v.is_empty()).collect();
+        return !rest.contains(char::is_uppercase) && !last.iter().rev().take(5).any(|v| PARTICLE_VERBS.split(' ').any(|p| p == *v));
+    }
+    if w == "is" {
+        // not "What he needs is is", "the way it is is fine", "Is is a word?"
+        const ASKED: [&str; 10] = ["what", "whatever", "how", "who", "whoever", "where", "why", "when", "all", "which"];
+        let low = before.to_lowercase();
+        let near: Vec<&str> = low.rsplit(['.', '!', '?']).next().unwrap_or("").split(|c: char| !(c.is_ascii_lowercase() || c == '\'')).filter(|v| !v.is_empty()).collect();
+        return !rest.contains(char::is_uppercase) && near.last().is_some_and(|v| !["it", "this", "that", "he", "she", "there"].contains(v)) && !near.iter().any(|v| ASKED.contains(v));
+    }
+    (CLOSED_CLASS.contains(&w) || DUP_ALSO.contains(&w)) && !DUP_SKIP.contains(&w) && (w == "i" || !rest.split_whitespace().any(|t| t.starts_with(char::is_uppercase)))
+}
 const DUP_SKIP: [&str; 9] = ["her", "my", "in", "on", "off", "up", "out", "over", "by"]; // "give her her book", "my my!"; particles after a verb: "turn it on on Monday"
 
 /// The switch dup: a doubled closed-class word is dropped ("the the" -> "the"), same CLOSED_CLASS as gate (c). One plain space between the
-/// two (a line break, a comma or a dash keeps them), the second not capitalized ("The The" is a name), never "had had", "that that", "is is".
+/// two (a line break, a comma or a dash keeps them), the second not capitalized ("The The" is a name), never "had had", "that that".
 pub fn dup_fix(rules: &Rules, out: &str) -> String {
     if !rules.dup || code_tokens(out) >= 2 {
         return out.to_string();
@@ -1365,8 +1795,10 @@ pub fn dup_fix(rules: &Rules, out: &str) -> String {
     let found: Vec<_> = DUP.captures_iter(&m).flatten().collect();
     for c in found.iter().rev() {
         let (first, rest) = (c.get(1).unwrap(), c.get(2).unwrap());
-        let w = first.as_str().to_lowercase();
-        if (CLOSED_CLASS.contains(&w.as_str()) || DUP_ALSO.contains(&w.as_str())) && !DUP_SKIP.contains(&w.as_str()) && (w == "i" || !rest.as_str().split_whitespace().any(|t| t.starts_with(char::is_uppercase))) {
+        let before = &m[..first.start()];
+        let name = first.as_str().starts_with(char::is_uppercase) && first.as_str() != "I" && before.ends_with(char::is_whitespace)
+            && before.trim_end().chars().last().is_some_and(|c| !".?!\"'(".contains(c)); // "the Will will", "Doctor Who who"
+        if !name && dup_word(&first.as_str().to_lowercase(), before, rest.as_str()) {
             chars.drain(idx.at(first.end())..idx.at(rest.end()));
         }
     }
@@ -1607,11 +2039,12 @@ mod tests {
     #[test]
     fn gate_b_a_an() {
         let sure = [("apple", "an"), ("umbrella", "an"), ("hour", "an"), ("honest", "an"), ("car", "a"), ("university", "a"), ("user", "a"), ("one-time", "a"),
-            ("egg", "an"), ("European", "a"), ("house", "a")];
+            ("egg", "an"), ("European", "a"), ("house", "a"),
+            ("unanswered", "an"), ("unanimous", "a"), ("usable", "a"), ("FBI", "an"), ("MRIs", "an"), ("MSc", "an"), ("US", "a"), ("UFO", "a"), ("EU", "an"), ("SUV", "an"), ("A", "an"), ("B", "a"), ("8", "an"), ("11th", "an"), ("18,000", "an"), ("1st", "a"), ("100", "a"), ("80s", "an"), ("110", "a"), ("NBA", "an"), ("BBC", "a"), ("MP3", "an")];
         for (w, a) in sure {
             assert_eq!(a_an(w), Some(a), "{w}");
         }
-        for w in ["historic", "historical", "FBI", "UN", "8", "11th", "herb", "hotel", "habitual", "heroic"] {
+        for w in ["historic", "historical", "SAT", "NATO", "SQL", "1800s", "1100", "herb", "hotel", "habitual", "heroic"] {
             assert_eq!(a_an(w), None, "{w}");
         }
     }
@@ -1858,13 +2291,14 @@ mod tests {
         let fix = [("There are cases where the the standard checkers fail.", "There are cases where the standard checkers fail."),
             ("I want to to go home.", "I want to go home."), ("She bought a a car.", "She bought a car."), ("It is the end of of the road.", "It is the end of the road."),
             ("The the cat sat.", "The cat sat."), ("Write the the, and then stop.", "Write the, and then stop."),
-            ("Lets see how how many it catches.", "Lets see how many it catches."), ("Why why did you go?", "Why did you go?")];
-        let keep = ["She had had enough.", "I know that that is true.", "What it is is clear.", "The The are a band.", "Is is a word?", "Paris Paris is nice.",
+            ("Lets see how how many it catches.", "Lets see how many it catches."), ("Why why did you go?", "Why did you go?"),
+            ("They are are ready.", "They are ready."), ("It was in in the Middle East.", "It was in the Middle East."), ("It is not not related.", "It is not related."), ("He knows knows it.", "He knows it."), ("Who who said that?", "Who said that?"), ("A good teacher is is also critical.", "A good teacher is also critical."), ("It is a thing thing that broke.", "It is a thing that broke.")];
+        let keep = ["She had had enough.", "I know that that is true.", "What it is is clear.", "The way it is is fine.", "All I want is is love.", "The The are a band.", "Is is a word?", "Paris Paris is nice.",
             "the
 the", "I like the
 the", "see `the the` here", "http://x.co/the the", "very very good", "no no no", "so so", "Hello, hello.", "the, the",
             "the - the", "the  the", "to-to", "that that", "Bye bye.", "of Of", "Then we saw the The Who show.", "Turn it on on Monday.", "I logged in in Chrome yesterday.", "Come in in five minutes.", "Switch it off off the main.", "Hand it in in person.", "Look it up up there.", "Take it out out front.", "Go over over the hill.", "Stand by by the door.",
-            "Say when when you're ready.", "Doctor Who who?", "How, how could you?"];
+            "Turn the lights on on Monday.", "The Will will tell us.", "Say when when you're ready.", "Doctor Who who?", "How, how could you?"];
         let on = Rules::only(&["dup"]);
         for (s, want) in fix {
             assert_eq!(dup_fix(&on, s), want, "{s}");
@@ -1901,6 +2335,23 @@ the", "see `the the` here", "http://x.co/the the", "very very good", "no no no",
     }
 
     /// shared/fixtures/dialect.json: what nitpicky_model/dialect.py gives (the JS test reads the same file); the rule is on as shipped.
+    /// Every row of oxford.json; NITPICKY_OXFORD_ROWS names another file of the same shape (a run over many texts).
+    #[test]
+    fn the_list_comma_gives_the_fixture() {
+        let text = std::env::var("NITPICKY_OXFORD_ROWS").map_or(include_str!("../../../shared/fixtures/oxford.json").to_string(), |p| std::fs::read_to_string(p).unwrap());
+        let fx: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for r in fx["rows"].as_array().unwrap() {
+            let [t, with, without] = [0, 1, 2].map(|i| r[i].as_str().unwrap());
+            assert_eq!((oxford(t, true).as_str(), oxford(t, false).as_str()), (with, without), "{t:?}");
+        }
+        let rules = |n: &str| Rules::only(&[n]);
+        with_lang(|lang| {
+            assert_eq!(apply_text(&rules("oxford_comma"), lang, "a", "We had eggs, milk and bread.", "us"), "We had eggs, milk, and bread.");
+            assert_eq!(apply_text(&rules("no_oxford_comma"), lang, "a", "We had eggs, milk, and bread.", "us"), "We had eggs, milk and bread.");
+        });
+        assert!(!Rules::default().oxford_comma && !Rules::default().no_oxford_comma, "off as shipped");
+    }
+
     #[test]
     fn the_dialect_fix_gives_the_fixture() {
         let fx: serde_json::Value = serde_json::from_str(include_str!("../../../shared/fixtures/dialect.json")).unwrap();
@@ -1981,6 +2432,11 @@ the", "see `the the` here", "http://x.co/the the", "very very good", "no no no",
             assert_eq!(mend(&src, vec![e])[0].replacement, text(r, "expected"), "mend: {r}");
             seen += 1;
         }
+        for r in rows["held"].as_array().unwrap() {
+            let (src, e): (String, Edit) = (text(r, "src"), serde_json::from_value(r["edit"].clone()).unwrap());
+            assert_eq!(held(&src, e.start, e.end, &e.replacement), r["expected"].as_bool().unwrap(), "held: {r}");
+            seen += 1;
+        }
         for r in rows["too"].as_array().unwrap() {
             let src = text(r, "src");
             assert_eq!(too_fix(&all, &lang, &src), text(r, "expected"), "too: {src:?}");
@@ -2009,6 +2465,10 @@ the", "see `the the` here", "http://x.co/the the", "very very good", "no no no",
         for r in rows["sentence"].as_array().unwrap() {
             assert_eq!(reads_as_sentence(&text(r, "line")), r["expected"].as_bool().unwrap(), "sentence: {r}");
             seen += 1;
+        }
+        for r in rows["articles"].as_array().unwrap() {
+            let src = text(r, "src");
+            assert_eq!(apply_text(&all, &lang, &src, &src, "us"), text(r, "expected"), "articles: {src:?}");
         }
         for r in rows["an"].as_array().unwrap() {
             assert_eq!(a_an(&text(r, "word")), r["expected"].as_str(), "an: {r}");

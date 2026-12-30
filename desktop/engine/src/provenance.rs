@@ -109,7 +109,9 @@ impl Trace {
             .map(|(a, b, c, d)| {
                 // a word that goes leaves a space, which may be on the mark's other side
                 let near = usize::from(c == d);
-                let rule = self.marks.iter().find(|(s, e, _)| *s <= d && c <= *e).or_else(|| self.marks.iter().find(|(s, e, _)| *s <= d + near && c <= *e + near)).map_or(DEFAULT, |m| m.2.as_str());
+                // a word the table took away beside another fix ("reevrt back" -> "revert back" -> "revert"): one change, the table's
+                let gone = self.marks.iter().find(|(s, e, r)| r == "phrases" && s == e && c <= *s && *s <= d + 1);
+                let rule = gone.or_else(|| self.marks.iter().find(|(s, e, _)| *s <= d && c <= *e)).or_else(|| self.marks.iter().find(|(s, e, _)| *s <= d + near && c <= *e + near)).map_or(DEFAULT, |m| m.2.as_str());
                 Owner(a, b, rule.to_string())
             })
             .collect()
@@ -137,6 +139,14 @@ mod tests {
         t.step("The cat sat on mat", Some("capitals")); // touches the spelling mark: it keeps its rule
         t.step("The cat sat on the mat", Some("missing-words"));
         assert_eq!(t.owners(), vec![Owner(0, 3, "spelling".into()), Owner(15, 15, "missing-words".into())]);
+    }
+
+    #[test]
+    fn a_table_fix_that_takes_in_a_spelling_fix_is_the_tables() {
+        let mut t = Trace::new("Please reevrt back to me");
+        t.step("Please revert back to me", Some("spelling"));
+        t.step("Please revert to me", Some("phrases"));
+        assert_eq!(t.owners(), vec![Owner(7, 18, "phrases".into())]);
     }
 
     #[test]

@@ -29,7 +29,8 @@ In the Windows app and the browser extension:
 
 - **Grammar, spelling and punctuation:** checks each sentence when you pause typing, and gives the reason for every fix. It covers verb forms, articles, missing words, typos, apostrophes, commas, run-on sentences and words that sound alike.
 - **Four kinds of English:** uses US, UK, Canadian or Australian spelling, and can suggest the spelling of the one you choose.
-- **Rules you can turn off:** there are 55, and 25 of them only hold suggestions back, for example on names, slang, quotes and text in other languages.
+- **The last comma in a list:** leaves “eggs, milk, and bread” or “eggs, milk and bread” as you wrote it, or makes every list the same if you choose always or never in the settings.
+- **Rules you can turn off:** there are 57, and 25 of them only hold suggestions back, for example on names, slang, quotes and text in other languages.
 - **Personal dictionary:** add names and words that it should stop marking. You can also bring back a suggestion you dismissed.
 - **Pausing:** turn checking off for one website, app or text box.
 - **Counts:** shows words, characters and an estimate of reading time.

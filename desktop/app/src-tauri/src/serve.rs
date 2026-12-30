@@ -875,7 +875,7 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         let c = over(move |ask| {
-            log.lock().unwrap().push((ask.rules.on("cap1"), ask.rules.on("capitals"), ask.rules.on("spelling"), ask.rules.hash() == 0));
+            log.lock().unwrap().push((ask.rules.on("cap1"), ask.rules.on("oxford-comma"), ask.rules.on("spelling"), ask.rules.hash() == 0));
             Ok(Reply { content: ask.sentence.clone(), ..Reply::default() })
         });
         let stage = |rules: serde_json::Value| {
@@ -890,8 +890,8 @@ mod tests {
         };
         assert_eq!(stage(serde_json::Value::Null), (true, false, true, true), "no field: the defaults");
         assert_eq!(stage(serde_json::json!({ "cap1": false })), (false, false, true, false));
-        assert_eq!(stage(serde_json::json!({ "capitals": true, "spelling": false })), (true, true, false, false));
-        assert_eq!(stage(serde_json::json!({ "no-such-rule": false, "cap1": "no", "capitals": 1 })), (true, false, true, true), "unknown ids and non-bools are ignored");
+        assert_eq!(stage(serde_json::json!({ "oxford-comma": true, "spelling": false })), (true, true, false, false));
+        assert_eq!(stage(serde_json::json!({ "no-such-rule": false, "cap1": "no", "oxford-comma": 1 })), (true, false, true, true), "unknown ids and non-bools are ignored");
         assert_eq!(stage(serde_json::json!([1, 2])), (true, false, true, true), "not an object: no overrides");
         assert_eq!(stage(serde_json::json!({ "cap1": true })), (true, false, true, true), "an override equal to the default is the default");
         assert_eq!(check(serde_json::json!({ "cap1": false })), (false, false, true, false));

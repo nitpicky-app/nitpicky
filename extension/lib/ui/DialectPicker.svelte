@@ -2,8 +2,14 @@
   import Toggle from "./Toggle.svelte";
   // The writer's spelling dialect (one of US, UK, Canada, Australia; never "any", never read from the text), as both apps show it: four
   // buttons (one click changes it), a note saying where the first pick came from, and the toggle for the rule "Spelling of your dialect" (on as shipped:
-  // it stays on). Plain: the extension's DialectSetting.svelte and the desktop's settings pass in what they store.
-  let { dialect, note = false, suggesting = false, onpick, onsuggest }: { dialect: string; note?: boolean; suggesting?: boolean; onpick: (dialect: string) => void; onsuggest: (on: boolean) => void } = $props();
+  // it stays on). `comma`: also the comma before the last "and" of a list, which is the two rules "oxford-comma" and "no-oxford-comma" (both off as shipped).
+  // Plain: the extension's DialectSetting.svelte and the desktop's settings pass in what they store (`rules`: the overrides, only those that differ from the default).
+  let { dialect, note = false, rules = {}, comma = false, onpick, onrules }: { dialect: string; note?: boolean; rules?: Record<string, boolean>; comma?: boolean; onpick: (dialect: string) => void; onrules: (rules: Record<string, boolean>) => void } = $props();
+  const COMMAS: [string, string, string][] = [["", "As I write it", "comma-as"], ["oxford-comma", "Always", "comma-always"], ["no-oxford-comma", "Never", "comma-never"]];
+  const picked = $derived(COMMAS.find(([rule]) => rule && rules?.[rule])?.[0] ?? "");
+  const without = (...ids: string[]) => Object.fromEntries(Object.entries(rules ?? {}).filter(([id]) => !ids.includes(id)));
+  const suggest = (on: boolean) => onrules({ ...without("spelling-dialect"), ...(on ? {} : { "spelling-dialect": false }) });
+  const pickComma = (rule: string) => onrules({ ...without("oxford-comma", "no-oxford-comma"), ...(rule ? { [rule]: true } : {}) });
   const SHORT: Record<string, string> = { us: "US", uk: "UK", ca: "Canada", au: "Australia" };
   const NAMES: Record<string, string> = { us: "US English", uk: "UK English", ca: "Canadian English", au: "Australian English" };
 </script>
@@ -17,7 +23,17 @@
       {/each}
     </div>
   </div>
-  <Toggle id="dialect-rule" label="Suggest this spelling" checked={suggesting} onchange={onsuggest}>Suggests {NAMES[dialect] ?? NAMES.us} spellings in place of the others ({dialect === "us" ? "colour to color" : "color to colour"}).</Toggle>
+  <Toggle id="dialect-rule" label="Suggest this spelling" checked={rules?.["spelling-dialect"] !== false} onchange={suggest}>Suggests {NAMES[dialect] ?? NAMES.us} spellings in place of the others ({dialect === "us" ? "colour to color" : "color to colour"}).</Toggle>
+  {#if comma}
+    <div class="row">
+      <span>Comma before the last “and”<small>{picked === "oxford-comma" ? "Lists are written eggs, milk, and bread." : picked ? "Lists are written eggs, milk and bread." : "Lists stay the way you write them."}</small></span>
+      <div class="seg" role="group" aria-label="Comma before the last and in a list">
+        {#each COMMAS as [rule, label, id] (id)}
+          <button type="button" {id} aria-pressed={picked === rule} class:on={picked === rule} onclick={() => pickComma(rule)}>{label}</button>
+        {/each}
+      </div>
+    </div>
+  {/if}
 </div>
 
 <style>

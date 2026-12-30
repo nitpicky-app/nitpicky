@@ -303,12 +303,11 @@
    "on": "We met on Monday. Then we left. I was happy.",
    "off": "We met on Monday. then we left. I was happy."
   },
-  "default": false,
+  "default": true,
   "apps": [
    "browser",
    "desktop"
   ],
-  "tip": "Off by default: the other checks already do this in most cases.",
   "cardTip": "Only suggested when the rest of your text uses capitals. Reject it if the lowercase is your style."
  },
  {
@@ -412,14 +411,14 @@
   "id": "name-capitals",
   "main": true,
   "group": "adds",
-  "name": "Capitals in names: gmail, youtube, pdf",
-  "description": "Gives well-known names and abbreviations their capitals, such as Gmail, YouTube and PDF. Text with no capital letters is left alone.",
+  "name": "Capitals in names: gmail, iphone, pdf",
+  "description": "Gives well-known names and abbreviations their capitals, such as Gmail, iPhone and PDF. Text with no capital letters is left alone.",
   "example": {
    "text": "I sent it from my gmail account.",
    "on": "I sent it from my Gmail account.",
    "off": "I sent it from my gmail account."
   },
-  "default": false,
+  "default": true,
   "apps": [
    "browser",
    "desktop"
@@ -475,9 +474,9 @@
   "name": "Doubled small words",
   "description": "Removes a doubled small word like the the or to to.",
   "example": {
-   "text": "Send it to to me.",
-   "on": "Send it to me.",
-   "off": "Send it to to me."
+   "text": "He said it it was fine.",
+   "on": "He said it was fine.",
+   "off": "He said it it was fine."
   },
   "default": true,
   "apps": [
@@ -519,6 +518,40 @@
   ],
   "tip": "On by default. Our test sets keep each writer's own spelling, so on them this fix counts every other-dialect spelling as a mistake and scores lower. Turn it off there to get the test-set numbers.",
   "cardTip": "This is the spelling for your dialect. Change the dialect in Settings, or turn this off in Customize rules."
+ },
+ {
+  "id": "oxford-comma",
+  "group": "adds",
+  "name": "Add the comma before the last “and” in a list",
+  "description": "Writes eggs, milk, and bread where you left the last comma out. Settings has the same choice.",
+  "example": {
+   "text": "We bought eggs, milk and bread.",
+   "on": "We bought eggs, milk, and bread.",
+   "off": "We bought eggs, milk and bread."
+  },
+  "default": false,
+  "main": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
+ },
+ {
+  "id": "no-oxford-comma",
+  "group": "adds",
+  "name": "Take out the comma before the last “and” in a list",
+  "description": "Writes eggs, milk and bread where you put a comma before the last item. Settings has the same choice.",
+  "example": {
+   "text": "We bought eggs, milk, and bread.",
+   "on": "We bought eggs, milk and bread.",
+   "off": "We bought eggs, milk, and bread."
+  },
+  "default": false,
+  "main": true,
+  "apps": [
+   "browser",
+   "desktop"
+  ]
  },
  {
   "id": "stray-quote",
@@ -699,9 +732,9 @@
   "name": "Common web words",
   "description": "Leaves words that are rare in dictionaries but common online alone.",
   "example": {
-   "text": "The mins went by fast.",
-   "on": "The mins went by fast.",
-   "off": "The minutes went by fast."
+   "text": "I sent the infos to my friend.",
+   "on": "I sent the infos to my friend.",
+   "off": "I sent the info to my friend."
   },
   "default": true,
   "apps": [
@@ -907,9 +940,9 @@
   "name": "Your own words",
   "description": "Fixes your words without swapping one for a different word.",
   "example": {
-   "text": "He speaks English very good.",
-   "on": "He speaks English very good.",
-   "off": "He speaks English very well."
+   "text": "He talks English very good.",
+   "on": "He talks English very good.",
+   "off": "He talks English very well."
   },
   "default": true,
   "apps": [
@@ -938,19 +971,19 @@
  {
   "id": "gate-an",
   "group": "voice",
-  "name": "A or an when unsure",
-  "description": "Leaves a or an alone before words people say both ways, like historic, or before an acronym or number.",
+  "name": "A or an",
+  "description": "Uses a or an by the sound of the next word (an hour, a university), and leaves them alone before words people say both ways, like historic.",
   "example": {
-   "text": "It was a 8 hour trip.",
-   "on": "It was a 8 hour trip.",
-   "off": "It was an 8 hour trip."
+   "text": "A apple a day.",
+   "on": "An apple a day.",
+   "off": "A apple a day."
   },
   "default": true,
   "apps": [
    "browser",
    "desktop"
   ],
-  "off_note": "A and an can be switched before words like historic or 8."
+  "off_note": "Some mistakes with a and an are missed."
  },
  {
   "id": "gate-repeat",
@@ -958,16 +991,16 @@
   "name": "Repeated words that can be right",
   "description": "Removes a repeated word only when it is a small word like the or to, never one that can be right, like that that.",
   "example": {
-   "text": "It is is a test.",
-   "on": "It is is a test.",
-   "off": "It is a test."
+   "text": "I had had to go home.",
+   "on": "I had had to go home.",
+   "off": "I had to go home."
   },
   "default": true,
   "apps": [
    "browser",
    "desktop"
   ],
-  "off_note": "Words that can be repeated on purpose, like is is, can be removed."
+  "off_note": "Words that can be repeated on purpose, like had had, can be removed."
  },
  {
   "id": "gate-comma",

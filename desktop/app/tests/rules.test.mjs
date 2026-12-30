@@ -22,7 +22,7 @@ test("groups follow rules.json's order, every shown rule once", () => {
 
 test("the list opens with the rules about how someone writes, and any that were changed", () => {
   const ids = inView(list, ["dup", "no-such-rule"]).map((r) => r.id);
-  assert.equal(ids.length, 18);
+  assert.equal(ids.length, 20);
   assert.ok(ids.includes("capitals") && ids.includes("ai-words") && ids.includes("dup") && !ids.includes("gate-an"));
   assert.ok(list.filter((r) => !r.default).every((r) => r.main), "a rule that is off by default is always in view");
 });
@@ -34,23 +34,23 @@ test("search matches the name and the description, any case, and drops empty gro
 });
 
 test("a row's value is the override or the default; the dot is only for a real change", () => {
-  const cap1 = rule("cap1"), capitals = rule("capitals");
+  const cap1 = rule("cap1"), off = rule("oxford-comma");
   assert.equal(effective(cap1, {}), true);
   assert.equal(effective(cap1, { cap1: false }), false);
-  assert.equal(effective(capitals, {}), false);
+  assert.equal(effective(off, {}), false);
   assert.equal(changed(cap1, {}), false);
   assert.equal(changed(cap1, { cap1: false }), true);
   assert.equal(changed(cap1, { cap1: true }), false, "an override equal to the default is no change");
-  assert.equal(changed(capitals, { capitals: true }), true);
+  assert.equal(changed(off, { "oxford-comma": true }), true);
 });
 
 test("toggling stores only non-defaults; toggling back removes the entry", () => {
   let o = setRule(list, {}, "cap1", false);
   assert.deepEqual(o, { cap1: false });
-  o = setRule(list, o, "capitals", true);
-  assert.deepEqual(o, { cap1: false, capitals: true });
+  o = setRule(list, o, "oxford-comma", true);
+  assert.deepEqual(o, { cap1: false, "oxford-comma": true });
   o = setRule(list, o, "cap1", true);
-  assert.deepEqual(o, { capitals: true });
+  assert.deepEqual(o, { "oxford-comma": true });
   assert.deepEqual(setRule(list, {}, "no-such-rule", false), {}, "unknown id is ignored");
 });
 

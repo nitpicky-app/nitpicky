@@ -123,7 +123,7 @@
 {:else if page === "yours"}
   <ListPage title="Your words" backId="page-back" onback={back}>
     <h2>Spelling</h2>
-    <DialectSetting {stored} {save} />
+    <DialectSetting {stored} comma {save} />
     <h2>Words and rules</h2>
     <button class="row" id="open-words" type="button" onclick={() => goto("words")}><span>Added words{count(stored.dictionary)}</span><span class="go"><Icon name="chevron" size={16} /></span></button>
     <button class="row" id="open-ignored" type="button" onclick={() => goto("ignored")}><span>Ignored suggestions{count(stored.ignored)}</span><span class="go"><Icon name="chevron" size={16} /></span></button>

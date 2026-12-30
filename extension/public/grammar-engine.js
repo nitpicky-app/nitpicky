@@ -215,19 +215,22 @@ globalThis.NitpickyGrammar = (() => {
   function spacing(text) {  // (rule "spacing" is read by tidy)
     const known = globalThis.NitpickySpell.known;
     const isLower = (w) => /\p{Ll}/u.test(w) && !/\p{Lu}/u.test(w);
-    return text.replace(/\S+/g, (chunk) => {
+    return text.replace(/(?<=[A-Za-z]) ,(?=[A-Za-z]{2,})/g, ", ").replace(/\S+/g, (chunk) => {  // "apples ,bananas" first
       if (/[/@\:_=<>#\d(){}\[\];]|www|\.(?:com|org|net|io|js|py|pdf|txt|html?)\b/i.test(chunk)) return chunk;
-      return chunk.replace(/([A-Za-z]{2,})([.?!,])([A-Za-z]{2,})(?=[^A-Za-z]|$)/g, (all, left, mark, right) =>
-        isLower(left) && known(left) && known(right.toLowerCase()) && (mark === "," || (/^[A-Z]/.test(right) && isLower(right.slice(1))))
-          ? `${left}${mark} ${right}` : all);
+      return chunk.replace(/([A-Za-z]{2,})([.?!,])(?=([A-Za-z]{2,}|I)(?:[^A-Za-z]|$))/g, (all, left, mark, right) =>
+        isLower(mark === "," ? left.slice(1) : left) && known(left.toLowerCase()) && (right === "I" || (known(right.toLowerCase()) && (mark === "," || (/^[A-Z]/.test(right) && isLower(right.slice(1))))))
+          ? `${left}${mark} ` : all);
     });
   }
+  // easy_merge.NUMBER_HYPHEN: a hyphen the model puts after a number stands alone in its tokens: "a five - day trip"
+  const NUMBER_HYPHEN = /(?<![A-Za-z0-9])([0-9]+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty|forty|fifty|sixty|ninety|hundred) - ([a-z]+)( - (?=old))?/gi;
   // trace (llm-engine.js Trace): each step says which rule changed the text, as in easy_merge.merge
   function tidy(src, out, R, trace = globalThis.NitpickyLLM.NULL_TRACE) {
     out = out.split(/\s+/).filter(Boolean).join(" ");
     trace.step(out);
     if (!tokenized(src)) {
       out = out.replace(/(?<=\w) ([.,;:!?])(?=\s|$)/g, "$1");
+      if (!src.includes(" - ")) out = out.replace(NUMBER_HYPHEN, (_m, number, unit, old) => `${number}-${unit}${old ? "-" : ""}`);
       trace.step(out);
       if (spelling && on(R, "spacing")) { out = spacing(out); trace.step(out, "spacing"); }
     }
@@ -254,26 +257,28 @@ globalThis.NitpickyGrammar = (() => {
   }
 
   // easy_merge.capital_after_new_stop: a sentence end an edit put in ("twice. he", from fp16's thin margins) gets its capital.
-  const NOT_ENDS = new Set(["e.g", "i.e", "etc", "vs", "mr", "mrs", "ms", "dr", "prof", "st", "jr", "sr", "no", "fig", "approx", "cf", "al"]);
+  const NOT_ENDS = new Set(["e.g", "i.e", "etc", "vs", "mr", "mrs", "ms", "dr", "prof", "st", "jr", "sr", "no", "fig", "approx", "cf", "al", "esp", "incl", "wrt", "cp", "resp", "ca", "viz"]);
   function capitalAfterNewStop(src, out) {
     return out.replace(/(\b[\w.]+)([.!?]) ([a-z]\w*)/g, (all, word, mark, next) =>
       NOT_ENDS.has(word.toLowerCase().replace(/\.+$/, "")) || src.includes(`${word}${mark} ${next}`) ? all : `${word}${mark} ${next[0].toUpperCase()}${next.slice(1)}`);
   }
 
   // easy_merge.case_rules ("Everyday mistakes" flags 9 and 1), the last step on a sentence's text, `caps`: the document has a
-  // capital somewhere, `afterStop`: the sentence follows a . ? ! in the text. Rule "capitals" (flag 9, opt-in, off): in a text with capitals a
+  // capital somewhere, `afterStop`: the sentence follows a . ? ! in the text. Rule "capitals" (flag 9): in a text with capitals a
   // lone lowercase i (and i'm, i've, i'll, i'd) and a lowercase dictionary word after . ? ! get capitals, at the sentence's start only
   // when afterStop; not after an abbreviation or an initial. Rule "lower-guard" (flag 1): a text with no capital stays all lowercase.
   const PYS = "\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";  // Python's \s
-  const SENTENCE_START = new RegExp(`(^|([^${PYS}]*?)[.!?][${PYS}]+)(["'(]?)([a-z][a-z'’]*)(?=[${PYS},;:!?)"]|\\.(?:[${PYS}]|$)|$)`, "gu");
-  const STOP_BEFORE = new RegExp(`[.!?]["')\\]]*[${PYS}]+$`);  // everyday_flags.STOP: the text before a sentence ends with a stop
+  const SENTENCE_START = new RegExp(`(^|([^${PYS}]*?)[.!?][${PYS}]+)(["'(]?)([a-z][a-z'’]*)(?=[${PYS},;!?)"]|[.:](?:[${PYS}]|$)|$)`, "gu");  // "http://" is no word
+  const STOP_BEFORE = new RegExp(`[.!?][${PYS}]+$`);  // everyday_flags.STOP: the text before a sentence ends with a stop
   // `dictionary`: whether spelling.json is loaded (the words are looked up in it): the engine's own state unless a test says so.
-  function caseRules(out, caps, afterStop, R, dictionary = spelling) {
+  // `tidy`: tidyCaps of the whole text, asked for a sentence's start. A sentence in another language is left.
+  const tidyCaps = (text) => /^["'“‘([*\-_ \t\n]*\p{Lu}/u.test(text) || globalThis.NitpickyTextStage.CAP_I.test(text);
+  function caseRules(out, caps, afterStop, R, dictionary = spelling, tidy = true, alien = false) {
     const S = globalThis.NitpickySpell;
-    if (dictionary && on(R, "capitals") && caps) {
+    if (dictionary && on(R, "capitals") && caps && !alien && !S.foreign(out)) {
       const lone = new RegExp(globalThis.NitpickyTextStage.LONE_I.source, "gu");
-      out = out.replace(lone, "I").replace(SENTENCE_START, (all, lead, before, quote, word) =>
-        (!lead && !afterStop) || (before && (NOT_ENDS.has(before.toLowerCase()) || before.includes(".") || before.length === 1)) || !S.known(word)
+      out = out.replace(lone, (i, at, all) => (/^\s+[A-Z]/.test(all.slice(at + 1)) ? i : "I")).replace(SENTENCE_START, (all, lead, before, quote, word) =>
+        !tidy || (!lead && !afterStop) || (lead && !before) || (before && (NOT_ENDS.has(before.toLowerCase()) || before.includes(".") || before.length === 1 || (/^[a-z]+$/.test(before) && !S.isChat(before) && !S.known(before)))) || NOT_ENDS.has(word) || S.isChat(word) || !S.known(word)
           ? all : lead + quote + word[0].toUpperCase() + word.slice(1));
     }
     return dictionary && S.flags().lower_guard && on(R, "lower-guard") && !caps ? out.toLowerCase() : out;
@@ -296,7 +301,9 @@ globalThis.NitpickyGrammar = (() => {
 
   // Verbs that agree with their subject, the subjects that take the plural one, and "Where you going": correct's misread()
   const AGREES = new Set(["am", "is", "are", "was", "were", "has", "have", "do", "does", "don't"]), PLURAL_SUBJECTS = new Set(["i", "you", "we", "they"]);
-  const ASKS_WHERE = /^ (?:you|they|we) [a-z]+ing\b/i;
+  const THIRD_S = /^ (?:[a-z]+ ){0,2}[a-z]+sss\b/i;
+  const ASKS_WHERE = /^ (?:you|they|we) (?:[a-z]+ing|go|went|live|lived|put|get|got|find|found|work|worked|buy|bought|come|came|eat|ate|stay|stayed|see|saw|keep|kept|park|parked|sleep|slept)\b/i;
+  const PLURAL_OF = /\b(?:neither|either|none) of (?:my|the|his|her|our|your|their|these|those) $/i;
   // Words whose "to" takes an -ing form ("I look forward to seeing you").
   const TO_ING = new Set("forward used close closer committed dedicated addicted opposed accustomed devoted objected object admitted resorted accustom similar contribute contributes contributed contributing closest addition lead leads leading prior".split(" "));
   const MONTHS = new Set("January February March April May June July August September October November December".split(" "));
@@ -328,7 +335,25 @@ globalThis.NitpickyGrammar = (() => {
   // text ("foreign_text"): the whole message the sentence is in, default the sentence itself (easy_merge.merge's `text`).
   // rules: the writer's overrides, {id: bool} (rules.js; none = every rule as shipped), read once here and passed to every layer.
   // afterStop: the sentence follows a . ? ! in its text (rule "capitals" needs it).
-  async function correct(sentence, { thorough = false, doc = [], caps = true, text: message = sentence, rules: given, afterStop = false } = {}) {
+  async function correct(sentence, options = {}) {
+    const low = await shouted(sentence);
+    if (low === null) return correctAsTyped(sentence, options);
+    // A sentence in capitals is read in small letters, and what comes back is put in capitals: the models don't know "HAVE", and made "DOG" "DOGs"
+    const up = (s) => s.toUpperCase(), big = (list) => list.map((e) => ({ ...e, replacement: up(e.replacement) }));
+    const r = await correctAsTyped(low, { ...options, caps: false, text: (options.text ?? sentence).toLowerCase() });
+    return { ...r, content: up(r.content), ...(r.flagged && { flagged: up(r.flagged) }), ...(r.optional && { optional: big(r.optional) }), ...(r.maybe && { maybe: big(r.maybe) }), ...(r.unknown && { unknown: r.unknown.map(up) }) };
+  }
+
+  // The sentence in small letters when it is typed in capitals: four words or more, most of them words the dictionary has ("NASA FBI CIA DOJ" isn't); else null.
+  async function shouted(sentence) {
+    if (/\p{Ll}/u.test(sentence) || [...sentence].some((c) => c.toLowerCase().length !== c.length || c.toLowerCase().toUpperCase().length !== c.length)) return null;
+    const low = sentence.toLowerCase(), words = low.split(/[^\p{L}'’]+/u).filter((w) => [...w].length > 1);
+    if (words.length < 4) return null;
+    await load();
+    return spelling && words.filter((w) => globalThis.NitpickySpell.known(w)).length * 10 >= words.length * 6 ? low : null;
+  }
+
+  async function correctAsTyped(sentence, { thorough = false, doc = [], caps = true, text: message = sentence, rules: given, afterStop = false } = {}) {
     const R = globalThis.NitpickyRules.normalize(given);
     const engine = await load();
     const trace = new globalThis.NitpickyLLM.Trace(sentence);  // which rule made each change (llm-engine.js Trace); the reply's `owners`
@@ -405,10 +430,12 @@ globalThis.NitpickyGrammar = (() => {
     const over = (e, f) => (e.start < f.end && f.start < e.end) || e.start === f.start;
     const word = (w) => S.known(w) && !CLITICS.has(w.toLowerCase());
     const junk = (e) => !(e.replacement.match(/[A-Za-z']+/g) || ["-"]).every(word);
+    // the layer's fix keeps the typo's ending, or the model has another word for it ("reqquest" -> "ask for")
+    const ending = (e, f) => { const old = sentence.slice(e.start, e.end); return e.start === f.start && e.end === f.end && (S.ownEnding(old, e.replacement, f.replacement) || globalThis.NitpickyLLM.swapsWords(old, e.replacement)); };
     // The semi and split rules and the apostrophe rule: sure fixes, before the spelling layer and over the models (easy_merge.merge's pre_edits)
     // "spell-first": the spelling layer's edit took a model edit's place; else it is "spelling"
     const spellFirst = (spells && F.spell_first && on(R, "spell-first") ? await S.editsAsync(sentence, [], d, true, context, keep, R, false) : [])
-      .filter((f) => !main.some((e) => over(e, f) && !junk(e) && !(e.start === f.start && e.end === f.end && S.ownEnding(sentence.slice(e.start, e.end), e.replacement, f.replacement))))
+      .filter((f) => !main.some((e) => over(e, f) && !junk(e) && !ending(e, f)))
       .map((f) => ({ ...f, rule: main.some((e) => over(e, f)) ? "spell-first" : "spelling" }));
     // The apostrophe fix ("im" -> "I'm") keeps a capital a model gave the same word
     // (a contraction fix inside a larger model edit goes into that edit: rules_new.fold_contractions)
@@ -424,7 +451,12 @@ globalThis.NitpickyGrammar = (() => {
       const old = sentence.slice(e.start, e.end).toLowerCase(), next = e.replacement.toLowerCase();
       const rest = sentence.slice(e.end), base = old.trimEnd(), tail = next.trimEnd(), after = e.start + base.length + 1;
       // "a dentist appointment" is right as it is
-      if (next === `${old}'s` && /^\s*ap\S*.*ointment/s.test(rest)) return true;
+      if (next === `${old}'s` && /^\s*ap\S*.*oint/s.test(rest)) return true;
+      // "do these words mean", not "word's"
+      if (old.endsWith("s") && next === `${old.slice(0, -1)}'s` && (rest.startsWith(" them")  // "the rules themselves"
+        || PLURAL_OF.test(sentence.slice(0, e.start))  // "neither of my brothers like", not "brother's"
+        || first.some((f) => f.end + 1 === e.start && /th[eo]se$/.test(f.replacement)))) return true;
+      if (/^(?:that|what|he|she|there|where|who|here)s$/.test(old) && next === old.slice(0, -1)) return true;  // "thats fine" is "that's fine", not "that fine"
       if (next && old.split(" ").some((w) => S.isSlang(w) && !next.includes(w))) return true;
       // "gave me sum money": no "a" before the table's "some"
       if ([" a", " an"].some((a) => tail === base + a) && phrases.some((f) => f.start === after)) return true;
@@ -436,6 +468,8 @@ globalThis.NitpickyGrammar = (() => {
       if (old === "please" && next === "pleased" && phrases.some((f) => f.end + 1 === e.start)) return true;
       if (!next.trim() && ["a", "an"].includes(old.trim()) && phrases.some((f) => f.start === e.end || f.start === e.end + 1)) return true;
       // "move it to thrusday": no "too" before a name
+      if (AGREES.has(old) && AGREES.has(next) && THIRD_S.test(rest)) return true;  // "your addresss" is one address
+      if (old === "on" && next === "on a" && rest.startsWith(" safari")) return true;
       if (old === "to" && next === "too" && spelling && S.nameNext(rest)) return true;
       // "in febuary 1998": "on" is for a day
       if (old === "in" && next === "on" && first.some((f) => f.start === e.end + 1 && MONTHS.has(f.replacement)) && !DAY.test(rest)) return true;
@@ -449,12 +483,14 @@ globalThis.NitpickyGrammar = (() => {
       return (old === "where" && next === "were" && ASKS_WHERE.test(sentence.slice(e.end)))
         || (AGREES.has(old) && AGREES.has(next) && first.some((f) => f.end + 1 === e.start && PLURAL_SUBJECTS.has(f.replacement.toLowerCase())));
     };
-    const kept = RN.mend(sentence, [...first, ...main2.filter((e) => !misread(e) && !first.some((f) => over(e, f)) && !RN.echoes(sentence, e, table))]);
+    // "However their are": the table and the model both add the comma
+    const oneComma = (e) => (e.replacement.startsWith(",") && first.some((f) => f.end === e.start && f.replacement.endsWith(",")) ? { ...e, replacement: e.replacement.slice(1) } : e);
+    const kept = RN.mend(sentence, [...first, ...main2.map(oneComma).filter((e) => !misread(e) && !first.some((f) => over(e, f)) && !RN.echoes(sentence, e, table))]);
     const spans = () => kept.map((e) => [e.start, e.end]);
     const free = (e) => !spans().some(([a, b]) => (e.start < b && a < e.end) || e.start === a);
     for (const e of on(R, "soundalike") ? RN.whoseEdits(sentence) : []) if (!misread(e) && free(e)) kept.push(e);  // "Who's car is" -> "Whose"
     for (const e of soundOn ? undress(sound.edits(asRead, cands, R)) : []) if (!misread(e) && free(e)) kept.push({ ...e, rule: "soundalike" });
-    for (const e of possessiveOn && at ? undress(possessive.edits(asRead, possessive.candidates(asRead, words, at))) : []) if (free(e)) kept.push({ ...e, rule: "possessive" });
+    for (const e of possessiveOn && at ? undress(possessive.edits(asRead, possessive.candidates(asRead, words, at))) : []) if (!misread(e) && free(e)) kept.push({ ...e, rule: "possessive" });
     const others = [];  // the easy model's edits outside its sure kinds: `maybe`, below
     if (easy && on(R, "easy-model")) {
       const easyEdits = undress((await easy.correct([asRead], settings))[0]);
@@ -516,7 +552,7 @@ globalThis.NitpickyGrammar = (() => {
       return t;
     };
     // too_fix ("too" -> "to"): the last text step of the merge, after the final stop and before the lower guard
-    const done = (t, tr = nothing) => { const out = caseRules(t, caps, afterStop, R); tr.step(out, caps ? "capitals" : "lower-guard"); return out; };  // flags 9 and 1: the last step
+    const done = (t, tr = nothing) => { const out = caseRules(t, caps, afterStop, R, spelling, tidyCaps(message), alien); tr.step(out, caps ? "capitals" : "lower-guard"); return out; };  // flags 9 and 1: the last step
     const owned = (content) => { const owners = trace.owners(); return { content, ...(owners.length ? { owners } : {}) }; };
     if (!runons) return { ...owned(done(late(end(fixed, trace), trace), trace)), ...extra };
     const { text: ran, flags } = await runons.fix(fixed, R);
@@ -641,5 +677,5 @@ globalThis.NitpickyGrammar = (() => {
     }
   }
 
-  return { correct, textStage, mlmRun, caseRules, load, docOf, contractions, contractionEdits, apply, spacing, tidy, withFlags, capitalAfterNewStop, noNewEnd, voiceHeld, basesOf, easyKind, wideKind, setEasyWide: (on) => { easyWide = on; }, dropsTrailingQuote, lastWord, caseMember, agree, setHeadSets: (sets) => { headSets = sets.map((s) => new Set(s)); }, setVerbs: (lines) => { verbBases = basesOf(lines); globalThis.NitpickyRulesNew.setVerbBases(verbBases); }, FILES };
+  return { correct, textStage, mlmRun, caseRules, tidyCaps, load, docOf, contractions, contractionEdits, apply, spacing, tidy, withFlags, capitalAfterNewStop, noNewEnd, voiceHeld, basesOf, easyKind, wideKind, setEasyWide: (on) => { easyWide = on; }, dropsTrailingQuote, lastWord, caseMember, agree, setHeadSets: (sets) => { headSets = sets.map((s) => new Set(s)); }, setVerbs: (lines) => { verbBases = basesOf(lines); globalThis.NitpickyRulesNew.setVerbBases(verbBases); }, FILES };
 })();

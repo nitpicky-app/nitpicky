@@ -157,7 +157,7 @@
       const groups = () => [...document.querySelectorAll(".rule-group")], text = (el) => el?.textContent.replace(/\s+/g, " ").trim();
       check("three groups, in order, with plain titles", groups().map((g) => g.querySelector("h3").textContent.trim()).join("|") === "Checks|Extra fixes|Keeps your voice", groups().map((g) => g.querySelector("h3")?.textContent).join("|"));
       const main = catalog.filter((r) => r.main).map((r) => r.id), more = () => document.getElementById("rules-all");
-      check("the list opens with the 17 rules about how someone writes", main.length === 17 && rows().map((r) => r.dataset.id).join() === main.join(), rows().map((r) => r.dataset.id).join());
+      check("the list opens with the 19 rules about how someone writes", main.length === 19 && rows().map((r) => r.dataset.id).join() === main.join(), rows().map((r) => r.dataset.id).join());
       check("Show all says how many there are", text(more()) === `Show all ${catalog.length} rules` && more().getAttribute("aria-expanded") === "false", text(more()));
       more().click(); await tick();
       check("every rule of rules.json is listed once, in the file's order, in its group", rows().map((r) => r.dataset.id).join() === catalog.map((r) => r.id).join()
@@ -192,7 +192,7 @@
       check("putting a rule back to its default removes its override and its dot", !("capitals" in store.rules) && !row("capitals").querySelector(".dot"), JSON.stringify(store.rules));
       row("dup").querySelector("input.switch").click(); await tick();
       more().click(); await tick();
-      check("Show fewer goes back to the short list, and keeps a changed rule in view", text(more()).startsWith("Show all") && rows().length === 18 && !!row("dup"), rows().map((r) => r.dataset.id).join());
+      check("Show fewer goes back to the short list, and keeps a changed rule in view", text(more()).startsWith("Show all") && rows().length === 20 && !!row("dup"), rows().map((r) => r.dataset.id).join());
       row("dup").querySelector("input.switch").click(); await tick();
       check("which stays there once it is changed back", !!row("dup") && !("dup" in store.rules));
       row("final-stop").querySelector("input.switch").click(); await tick();
@@ -210,7 +210,7 @@
       await type("zzzzqq");
       check("a search with no match says so", !rows().length && /No rules match/.test(text(document.getElementById("rules-empty"))), text(document.getElementById("rules-empty")));
       await type("");
-      check("clearing the search brings the short list back", rows().length === 18 && !document.getElementById("rules-empty"));
+      check("clearing the search brings the short list back", rows().length === 20 && !document.getElementById("rules-empty"));
       // reset
       check("changes are stored: cap1 and final-stop and lower-guard", sets() === "cap1,final-stop,lower-guard", sets());
       document.getElementById("rules-reset").click(); await tick();
@@ -225,15 +225,29 @@
       const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), pressed = () => [...document.querySelectorAll("#dialect-group .seg button")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.id).join();
       check("with no dialect stored, the browser language (en-GB) gives UK, and it is saved with a note", store.dialect === "uk", JSON.stringify(store.dialect));
       await openPage("yours");
-      check("Settings > Your words > Spelling has the four choices, UK pressed", document.querySelectorAll("#dialect-group .seg button").length === 4 && pressed() === "dialect-uk", pressed());
+      check("Settings > Your words > Spelling has the four choices, UK pressed", document.querySelectorAll('#dialect-group [id^="dialect-"][aria-pressed]').length === 4 && pressed() === "dialect-uk,comma-as", pressed());
       check("the note says it was picked from the language settings, once", /Picked from your language settings/.test(document.getElementById("dialect-note")?.textContent || "") && store.dialectNote === false, `${document.getElementById("dialect-note")?.textContent} ${store.dialectNote}`);
       document.getElementById("dialect-au").click(); await tick();
-      check("one click changes it, and saves it", pressed() === "dialect-au" && store.dialect === "au", `${pressed()} ${store.dialect}`);
+      check("one click changes it, and saves it", pressed() === "dialect-au,comma-as" && store.dialect === "au", `${pressed()} ${store.dialect}`);
+      document.getElementById("comma-always").click(); await tick();
+      check("the comma before the last and: Always turns its rule on", pressed() === "dialect-au,comma-always" && store.rules?.["oxford-comma"] === true, JSON.stringify(store.rules));
+      document.getElementById("comma-never").click(); await tick();
+      check("Never swaps it for the other rule", pressed() === "dialect-au,comma-never" && store.rules?.["no-oxford-comma"] === true && !("oxford-comma" in store.rules), JSON.stringify(store.rules));
+      document.getElementById("comma-as").click(); await tick();
+      check("As I write it clears both", pressed() === "dialect-au,comma-as" && !("oxford-comma" in (store.rules || {})) && !("no-oxford-comma" in (store.rules || {})), JSON.stringify(store.rules));
       check("the suggestion toggle is on as shipped, with no override", document.getElementById("dialect-rule").checked === true && !("spelling-dialect" in (store.rules || {})), JSON.stringify(store.rules));
       document.getElementById("dialect-rule").click(); await tick();
       check("turning it off stores the rule override", store.rules?.["spelling-dialect"] === false, JSON.stringify(store.rules));
       document.getElementById("dialect-rule").click(); await tick();
       check("and turning it on again drops the override", !("spelling-dialect" in (store.rules || {})), JSON.stringify(store.rules));
+      const comma = () => ["as", "always", "never"].filter((c) => document.getElementById(`comma-${c}`).getAttribute("aria-pressed") === "true").join();
+      check("the comma before the last \"and\" is as the writer writes it, as shipped", comma() === "as", comma());
+      document.getElementById("comma-always").click(); await tick();
+      check("always turns its rule on", comma() === "always" && store.rules?.["oxford-comma"] === true && !("no-oxford-comma" in store.rules), JSON.stringify(store.rules));
+      document.getElementById("comma-never").click(); await tick();
+      check("never turns the other on, and the first off", comma() === "never" && store.rules?.["no-oxford-comma"] === true && !("oxford-comma" in store.rules), JSON.stringify(store.rules));
+      document.getElementById("comma-as").click(); await tick();
+      check("as I write it leaves no override", comma() === "as" && !Object.keys(store.rules || {}).length, JSON.stringify(store.rules));
       throw "done";
     }
     if (phase === "keys") {

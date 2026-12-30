@@ -48,7 +48,7 @@ function testBracket() {
     "The [x] box and {x} stay.", "He left (and never came back) yesterday.", "x = foo(a b);\ny = bar(c d);", "call run(a, b) now",
     "He said (who is x. y)tried it.", "It's (really) fine", "build CMS in React JSX(XML-like) for Firebase", "in kelantan( u might may not know) ok",
     "end(of the line", "line)of text", "", "()ok", "a)b c(d",
-    'print("hello world")', "foo(bar baz)", "obj.method(first second)", "my_func(first second)", "echo('two words')", "call(“one two”)"];
+    'print("hello world")', "foo(bar baz)", "obj.method(first second)", "my_func(first second)", "echo('two words')", "call(“one two”)", "Call SizeInput(hwnd, false) first."];
   for (const s of keep) eq(R.bracketSpace(s), s, s);
 }
 
@@ -127,9 +127,9 @@ function testGateA() {
 }
 
 function testGateB() {
-  const sure = { apple: "an", umbrella: "an", hour: "an", honest: "an", car: "a", university: "a", user: "a", "one-time": "a", egg: "an", European: "a", house: "a" };
+  const sure = { apple: "an", umbrella: "an", hour: "an", honest: "an", car: "a", university: "a", user: "a", "one-time": "a", egg: "an", European: "a", house: "a", "unanswered": "an", "unanimous": "a", "usable": "a", "FBI": "an", "MRIs": "an", "MSc": "an", "US": "a", "UFO": "a", "EU": "an", "SUV": "an", "A": "an", "B": "a", "8": "an", "11th": "an", "18,000": "an", "1st": "a", "100": "a", "80s": "an", "110": "a", "NBA": "an", "BBC": "a", "MP3": "an"};
   for (const [w, a] of Object.entries(sure)) eq(R.aAn(w), a, w);
-  for (const w of ["historic", "historical", "FBI", "UN", "8", "11th", "herb", "hotel", "habitual", "heroic"]) eq(R.aAn(w), null, w);
+  for (const w of ["historic", "historical", "SAT", "NATO", "SQL", "1800s", "1100", "herb", "hotel", "habitual", "heroic"]) eq(R.aAn(w), null, w);
   R.only([], () => eq(mergeBase("He saw a historic event.", "He saw an historic event."), "He saw an historic event.", "off"));
   R.only(["gate_an"], () => {
     eq(mergeBase("He saw a historic event.", "He saw an historic event."), "He saw a historic event.", "ambiguous: held");
@@ -236,7 +236,7 @@ function testContractionsMissingApostrophe() {
     assert.ok(R.preEdits("i think im late", undefined, true).length);
     const s0 = "i think im late but dont worry. ive seen it.";
     eq(G.caseRules(G.tidy(s0, G.apply(s0, R.preEdits(s0, undefined, /[A-Z]/.test(s0)))), false, false, {}, true), s0, "lower guard");
-    eq(G.caseRules(G.tidy("Ok i think im late.", G.apply("Ok i think im late.", R.preEdits("Ok i think im late.", undefined, true))), true, false, {}, true), "Ok i think I'm late.", "one capital anywhere");
+    eq(G.caseRules(G.tidy("Ok i think im late.", G.apply("Ok i think im late.", R.preEdits("Ok i think im late.", undefined, true))), true, false, {}, true), "Ok I think I'm late.", "one capital anywhere");
   });
   // a fix inside a larger model edit goes into that edit: the model's stop and capital are not thrown away
   const folded = (src, hyp) => {  // easy_merge.merge with the fold
@@ -348,11 +348,12 @@ function testDup() {
   const fix = { "There are cases where the the standard checkers fail.": "There are cases where the standard checkers fail.",
     "I want to to go home.": "I want to go home.", "She bought a a car.": "She bought a car.", "It is the end of of the road.": "It is the end of the road.",
     "The the cat sat.": "The cat sat.", "Write the the, and then stop.": "Write the, and then stop.",
-    "Lets see how how many it catches.": "Lets see how many it catches.", "Why why did you go?": "Why did you go?" };
-  const keep = ["She had had enough.", "I know that that is true.", "What it is is clear.", "The The are a band.", "Is is a word?", "Paris Paris is nice.",
+    "Lets see how how many it catches.": "Lets see how many it catches.", "Why why did you go?": "Why did you go?",
+    "They are are ready.": "They are ready.", "It was in in the Middle East.": "It was in the Middle East.", "It is not not related.": "It is not related.", "He knows knows it.": "He knows it.", "Who who said that?": "Who said that?", "A good teacher is is also critical.": "A good teacher is also critical.", "It is a thing thing that broke.": "It is a thing that broke." };
+  const keep = ["She had had enough.", "I know that that is true.", "What it is is clear.", "The way it is is fine.", "All I want is is love.", "The The are a band.", "Is is a word?", "Paris Paris is nice.",
     "the\nthe", "I like the\r\nthe", "see `the the` here", "http://x.co/the the", "very very good", "no no no", "so so", "Hello, hello.", "the, the",
     "the - the", "the  the", "to-to", "that that", "Bye bye.", "of Of", "Then we saw the The Who show.", "Turn it on on Monday.", "I logged in in Chrome yesterday.", "Come in in five minutes.", "Switch it off off the main.", "Hand it in in person.", "Look it up up there.", "Take it out out front.", "Go over over the hill.", "Stand by by the door.",
-    "Say when when you're ready.", "Doctor Who who?", "How, how could you?"];
+    "Turn the lights on on Monday.", "The Will will tell us.", "Say when when you're ready.", "Doctor Who who?", "How, how could you?"];
   R.only(["dup"], () => {
     for (const [s, want] of Object.entries(fix)) eq(R.dupFix(s), want, s);
     for (const s of keep) eq(R.dupFix(s), s, s);
@@ -396,6 +397,10 @@ function testEchoes() {
   const src = "Keep the receipt incase you need it.", table = [{ start: 17, end: 23, replacement: "in case" }];
   for (const [new_, want] of [["receipt in", true], ["receipt,", false], ["receipts in", false], ["receipt and", false]]) eq(R.echoes(src, { start: 9, end: 16, replacement: new_ }, table), want);
   eq(R.echoes(src, { start: 24, end: 27, replacement: "case you" }, table), true);
+  eq(R.echoes("She always is late.", { start: 0, end: 3, replacement: "She is" }, []), true);
+  eq(R.echoes("She late is here.", { start: 0, end: 3, replacement: "She is" }, []), false);
+  eq(R.echoes("I have high standard.", { start: 2, end: 6, replacement: "have a" }, [{ start: 12, end: 20, replacement: "standards" }]), true);
+  eq(R.echoes("I have high fevar.", { start: 2, end: 6, replacement: "have a" }, [{ start: 12, end: 17, replacement: "fever" }]), false);
   eq(R.echoes(src, { start: 28, end: 32, replacement: "in need" }, table), false);
 }
 
@@ -415,6 +420,7 @@ function fixtureRows(rows) {
   for (const { src, out, expected } of rows.text) eq(R.applyText(src, out), expected, `applyText ${JSON.stringify(src)}`);
   for (const { src, expected } of rows.pre) assert.deepStrictEqual(R.preEdits(src).map(({ rule, ...e }) => e), expected, `preEdits ${JSON.stringify(src)}`);  // the fixture's edits have no rule id
   for (const { src, edit, expected } of rows.mend) eq(R.mend(src, [edit])[0].replacement, expected, `mend ${JSON.stringify([src, edit])}`);
+  for (const { src, edit, expected } of rows.held) eq(R.held(src, edit), expected, `held ${JSON.stringify([src, edit])}`);
   for (const { src, expected } of rows.too) eq(R.tooFix(src), expected, `tooFix ${JSON.stringify(src)}`);
   for (const { src, expected } of rows.dup) eq(R.only(["dup"], () => R.dupFix(src)), expected, `dupFix ${JSON.stringify(src)}`);
   for (const { src, expected } of rows.than) eq(R.only(["than"], () => R.thanFix(src)), expected, `thanFix ${JSON.stringify(src)}`);
@@ -425,6 +431,7 @@ function fixtureRows(rows) {
   }
   for (const { line, expected } of rows.sentence) eq(R.readsAsSentence(line), expected, `readsAsSentence ${JSON.stringify(line)}`);
   for (const { word, expected } of rows.an) eq(R.aAn(word), expected, `aAn ${word}`);
+  for (const { src, expected } of rows.articles) eq(R.applyText(src, src), expected, `articles ${JSON.stringify(src)}`);
 }
 
 // CAP1 is off for a folder without the masked-LM files (Light): text-stage.js skips it when ctx.cap1 is false; Standard still capitalizes
@@ -439,11 +446,11 @@ function testLightNoCap() {
   eq(stage.textStage(t, t, { ...ctx, rules: R, cap1: false }), "Then Dr. Jones laid it down.", "the text rules run without CAP1");
 }
 
-// Flag 9 ("capitals", opt-in, off) ported to grammar-engine.js caseRules; test_rules_new.py's test_capitals_flag_9, case for case
+// Flag 9 ("capitals") ported to grammar-engine.js caseRules; test_rules_new.py's test_capitals_flag_9, case for case
 function testCapitals() {
-  const on = { capitals: true }, run = (t, caps, after, rules) => G.caseRules(t, caps, after, rules, true);
+  const on = { capitals: true }, run = (t, caps, after, rules, tidy) => G.caseRules(t, caps, after, rules, true, tidy);
   const s = "I went home. then i slept. and i'm tired";
-  eq(run(s, true, false, {}), s, "off as shipped");
+  eq(run(s, true, false, {}), "I went home. Then I slept. And I'm tired", "on as shipped");
   eq(run(s, true, false, on), "I went home. Then I slept. And I'm tired");
   eq(run("the branches just as you would", true, false, on), "the branches just as you would", "the text's first word is left");
   eq(run("the branches", true, true, on), "The branches", "a sentence after a stop");
@@ -452,6 +459,11 @@ function testCapitals() {
   eq(run("hello. www.site.com is up", true, false, on), "hello. www.site.com is up", "a link stays");
   eq(run("lol i think so. then i left", false, false, on), "lol i think so. then i left", "no capitals in the text: chat stays");
   eq(run("i think so", true, false, on), "I think so");
+  for (const same of ["Read this. http://example.com is up", "It is an experim. and more", "All that. etc.", "It is on the site. . . and more", "Is it good? lol yes", "Fa una dinar a casa! i seguim amb la feina", "The film Supernatural i Fringe"])
+    eq(run(same, true, false, on), same, "a link, a short form, another language, a name");
+  eq(run("it was so good. then we left", true, false, on, G.tidyCaps("omg NO. it was so good. then we left")), "it was so good. then we left", "one loud word is no use of capitals");
+  eq(run("my friend Ahmed said i should go. he left", true, false, on, false), "my friend Ahmed said I should go. he left");
+  assert.ok(G.tidyCaps("Hello there") && G.tidyCaps("well, I left") && !G.tidyCaps("we saw NASA"));
   eq(run(s, true, false, { capitals: false }), s);
 }
 

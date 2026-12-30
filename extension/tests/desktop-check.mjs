@@ -1323,7 +1323,7 @@ await test("rules: the engine sends the stored overrides, keeps answers made und
   await until(() => asked.length === 2 && p.engine.status() === null);
   assert.ok(!("rules" in asked[1]), "the defaults ask for the defaults, not for the earlier answer");
   assert.ok(run(undefined).some((e) => e.replacement === "goes"), "and show the default answer");
-  run({ capitals: false, "removed-long-ago": true });  // equal to the defaults: the same key as no overrides
+  run({ "oxford-comma": false, "removed-long-ago": true });  // equal to the defaults: the same key as no overrides
   assert.equal(asked.length, 2, "an override that equals the default is no override, and an unknown id changes nothing");
   assert.equal(await p.engine.grammarErrors(T, { rules: { "ai-words": false } }), 0, "the rewrite card's count asks under the overrides too");
   assert.deepEqual(asked.at(-1).rules, { "ai-words": false });

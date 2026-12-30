@@ -33,7 +33,8 @@ const SUFFIXES: [&str; 3] = ["ly", "ish", "ness"];
 /// spell.py risky: the fix changes the word's first letter or 3+ letters (apostrophes and spaces aside).
 pub(crate) fn risky(w: &str, c: &str) -> bool {
     let (a, b) = (w.replace('\'', ""), c.replace(['\'', ' '], "").to_lowercase());
-    a.chars().next() != b.chars().next() || osa_within(a.as_bytes(), b.as_bytes(), 2) > 2
+    // "ehlpful" is "helpful": the first two letters typed the other way round are no new first letter
+    a.chars().next() != b.chars().next() && !(a.len() >= 5 && slipped(&a, &b)) || osa_within(a.as_bytes(), b.as_bytes(), 2) > 2
 }
 static DIGITS: LazyLock<Regex> = LazyLock::new(|| re(r"^([A-Za-z]+)([0-9]+)$|^([0-9]+)([A-Za-z]+)$"));
 
@@ -54,7 +55,7 @@ const NO_STOP: [&str; 32] = [
 pub(crate) fn opens_sentence(before: &[char]) -> bool {
     let space = before.iter().rev().take_while(|c| c.is_whitespace()).count();
     let mut rest = before[..before.len() - space].iter().rev().skip_while(|c| matches!(c, '"' | '\'' | ')' | ']'));
-    !before.iter().any(|&c| c == '_' || is_char(&ALNUM, c)) || space > 0 && rest.next().is_some_and(|c| matches!(c, '.' | '!' | '?'))
+    !before.iter().any(|&c| c == '_' || is_char(&ALNUM, c)) || space > 0 && rest.next().is_some_and(|c| matches!(c, '.' | '!' | '?')) && !after_title(before)
 }
 /// spell.py after_title: a title, an abbreviation or an initial and its full stop, so a Capitalized word next is a name ("Dr. Failey").
 fn after_title(before: &[char]) -> bool {
@@ -301,6 +302,7 @@ const NAME_LEN: f64 = 8.0;
 const NAME_COUNT: f64 = 20.0;
 const NAME_TYPED: f64 = -5.0;
 const NAME_LEAD: f64 = 4.0;
+const PLAIN_LEN: usize = 7;
 // The picker's weights beside the channel's, fitted on real slips and their corrections
 const RANK_COUNT: f64 = 0.53;
 const RANK_CONTEXT: f64 = 0.67;
@@ -326,7 +328,9 @@ const PLAIN_KEEP: f64 = 0.8;
 ///   english          everyday words no neighbouring language writes the same way: they say a message is English (`foreign_with`)
 ///   other_languages  everyday words of other languages that are no English word: two of them, a quarter of the words, and the text is not English
 ///   slang            everyday online words the dictionary doesn't have: nobody who types "smol" or "rlly" means "symbol" or "ally" (added to spelling.json's chat list)
+///   filtered         words the web text the counts come from was cleaned of: each is taken as seen 400 times, so a slip of one is not turned into another word
 ///   listed_off       entries of the misspelling list that are words of their own, names, or slips of something else ("eles": "else")
+///   after_letter     words one letter stands before in a term ("pvalue", "bschool"): that letter is no slip (first_letter)
 ///   short_words      the one- and two-letter words a run-together word may hold ("alot"), and not "rd" or "es"
 ///   names            names everybody writes: days, months, places, languages, holidays and the big apps. The dictionary's other names are never offered as a fix
 ///   names_follow     a capitalized word after these is one of `names` or like them, rarely a person
@@ -335,7 +339,9 @@ struct Words {
     english: List,
     other_languages: List,
     slang: List,
+    filtered: List,
     listed_off: List,
+    after_letter: List,
     short_words: List,
     names: List,
     names_follow: List,
@@ -717,6 +723,10 @@ impl Spell {
             reread_known: false,
         };
         spell.data_sp = spell.sp;
+        for w in &WORDS.filtered.0 {
+            let n = spell.counts.entry(w.clone()).or_default();
+            *n = n.max(400.0); // spell.py FILTERED_COUNT
+        }
         if flags.channel {
             let table = |key: &str| -> Result<HashMap<String, f64>, String> {
                 data["channel"][key].as_object().and_then(|o| o.iter().map(|(k, v)| v.as_f64().map(|n| (k.clone(), n))).collect())
@@ -820,8 +830,21 @@ impl Spell {
          (w.chars().next() != y.chars().next(), NEW_FIRST), (x.ends_with("'s"), POSSESSIVE)].iter().filter(|f| f.0).map(|f| f.1).sum()
     }
 
+    /// spell.py plain_slip(): a long word that is a common one but for a letter doubled or left single ("Personaly"), or, longer still, for a vowel or two
+    /// letters the other way round ("Definetely"): no name is that near.
+    fn plain_slip(&self, w: &str, x: &str) -> bool {
+        let single = |s: &str| { let mut v: Vec<char> = s.chars().collect(); v.dedup(); v };
+        let end = |s: &str| s.chars().rev().take(3).collect::<Vec<_>>();
+        let unseen = self.count(w) <= CLEAR_COUNT.max(self.count(x) / 200.0); // "Watters" and "Wallington" are people
+        w.len() >= PLAIN_LEN && self.count(x) >= NAME_COUNT && single(w) == single(x) && (unseen || w.len() < x.len())
+            || w.len() >= PLAIN_LEN + 2 && unseen && self.count(x) >= 5.0 * NAME_COUNT && end(w) == end(x) && Self::letters(w, x) >= SAME_CONSONANTS
+    }
+
     /// spell.py rare_use(): slips of the dictionary words in reach more than explain how often w is seen.
     fn rare_use(&self, w: &str, found: &HashSet<String>) -> bool {
+        if !in_list(&self.uses.used, w) && found.iter().any(|c| !c.contains(' ') && self.plain_slip(w, c)) {
+            return true;
+        }
         let best = found.iter().filter(|c| !c.contains(' ')).map(|c| (100.0 * self.count(c).max(1.0)).ln() + self.channel_logp(w, c)).fold(f64::NEG_INFINITY, f64::max);
         best.is_finite() && !in_list(&self.uses.used, w) && !in_list(&self.uses.starts, w) && (4f64.ln() - best < self.start_use || self.no_name(w, found))
     }
@@ -832,6 +855,22 @@ impl Spell {
         ["s", "es", "ed", "al", "er"].iter().any(|e| w.strip_suffix(e).is_some_and(|b| known(b, 5) && !x.starts_with(&b[..b.len() - 1])))
             || ["un", "non", "re", "over", "under"].iter().any(|p| w.strip_prefix(p).is_some_and(|b| known(b, 4) && !x.ends_with(&b[1..])))
             || (3..w.len().saturating_sub(3)).any(|i| known(&w[..i], 3) && known(&w[i..], 4))
+    }
+
+    /// spell.py first_letter(): a first letter missing or typed before the word ("articularly", "sbegan"), or a third s at its end ("addresss").
+    fn first_letter(&self, w: &str) -> Option<String> {
+        if self.count(w) > 2.0 || w.len() < 5 || !w.bytes().all(|c| c.is_ascii_lowercase()) || in_list(&self.uses.used, w) || in_list(&self.uses.terms, w) {
+            return None;
+        }
+        let (b, one_less) = (w.as_bytes(), &w[..w.len() - 1]);
+        if w.ends_with("sss") {
+            return (w.len() > 5 && self.known(one_less) && self.count(one_less) >= 20.0).then(|| one_less.to_string());
+        }
+        let near: HashSet<String> = one_edit(w).into_iter().filter(|c| !c.contains('\'') && self.count(c) >= 50.0 && self.known(c)).collect();
+        let x = near.iter().next().filter(|_| near.len() == 1)?;
+        let sure = if &x[1..] == w { self.count(x) >= if w.len() > 5 { 200.0 } else { 1000.0 } }
+            else { *x == w[1..] && w.len() > 5 && !matches!(b[0], b'a' | b'e' | b'i') && self.count(x) >= 200.0 && !WORDS.after_letter.has(x) };
+        sure.then(|| x.clone())
     }
 
     /// Somebody who does it, made of a word ("commenters", "promenaders"), and no slip of "-or" or of a doubled letter ("visiter", "controler").
@@ -1147,6 +1186,9 @@ impl Spell {
     /// ("frequecies": "frequencies", not "frequently"). SP "closer": the endings don't matter ("belife": "belief", not "believed").
     pub fn own_ending(&self, word: &str, model: &str, fix: &str) -> bool {
         let (w, m, f) = (word.to_lowercase(), model.to_lowercase(), fix.to_lowercase());
+        if f.contains(' ') && f.replace(' ', "") == w && m.chars().filter(char::is_ascii_lowercase).collect::<String>() != w {
+            return true; // "fastfood" is "fast food", not "fast"
+        }
         if m.trim_end_matches(['.', ',', '!', '?']).ends_with("ing") && !f.ends_with("ing") && !w.chars().rev().take(3).collect::<String>().contains("ni") && one_stem(&m, &f) {
             return false; // "without apprecciate": the sentence wants "appreciating"
         }
@@ -1160,7 +1202,7 @@ impl Spell {
         }
         let end = |s: &str| s[s.len().saturating_sub(2)..].to_string();
         [&w, m, &f].iter().all(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_lowercase()))
-            && (self.sp.closer || self.sp.ending && end(&f) == end(&w) && end(m) != end(&w))
+            && (f.starts_with(m) && f.len() - m.len() > 2 || self.sp.closer || self.sp.ending && end(&f) == end(&w) && end(m) != end(&w))
             && osa_within(w.as_bytes(), f.as_bytes(), 1) == 1
             && osa_within(w.as_bytes(), m.as_bytes(), 1) > 1
     }
@@ -1173,9 +1215,16 @@ impl Spell {
     pub fn sp_same(&self, word: &str, replacement: &str) -> bool {
         let (w, new) = (word.to_lowercase().replace('\'', ""), replacement.to_lowercase().replace('’', "'"));
         let letters: String = new.chars().filter(|c| c.is_ascii_lowercase()).collect();
-        letters.contains(&w)
+        letters.contains(&w) || self.vowel_slip(&w, &new)
             || (w.ends_with("nt") && new.split(|c: char| !(c.is_ascii_lowercase() || c == '\'')).any(|p| p.ends_with("n't")))
             || (w.ends_with('s') && Self::NO_PLURAL.split(' ').any(|n| n == &w[..w.len() - 1]) && new.split(|c: char| !c.is_ascii_lowercase()).any(|p| p == &w[..w.len() - 1]))
+    }
+
+    /// spell.py vowel_slip(): `w` is `x` with one vowel typed as the key beside it ("wprk": "work"): no abbreviation, if nobody writes `w`.
+    fn vowel_slip(&self, w: &str, x: &str) -> bool {
+        let beside = |vowel: u8| match vowel { b'a' => "qwsz", b'e' => "wrsd", b'i' => "jk", b'o' => "klp", b'u' => "hjy", _ => "" };
+        let mut off = w.bytes().zip(x.bytes()).filter(|(a, b)| a != b);
+        w.len() == x.len() && w.len() >= 4 && off.next().is_some_and(|(a, b)| beside(b).as_bytes().contains(&a)) && off.next().is_none() && self.count(w) == 0.0 && !self.term(w)
     }
 
     pub fn load(data: &Value) -> Spell {
@@ -1259,6 +1308,34 @@ impl Spell {
         best.map(|(a, b)| format!("{a} {b}"))
     }
 
+    /// spell.py with_small_word: a small word and a common one run together ("lecturerof", "hisdistrict"), where the two are seen side by side and no word
+    /// is a letter away.
+    fn with_small_word(&self, w: &str) -> Option<String> {
+        const FIRST: &[&str] = &["the", "his", "her", "their", "our", "your", "this", "that", "these", "those", "with", "from", "was", "were", "has", "have", "been", "and", "for", "are",
+                                 "into", "very", "would", "could", "should", "will", "can", "not"];
+        const LAST: &[&str] = &["of", "and", "the", "for", "with", "from", "that", "was", "were", "has", "have", "are", "will", "is", "to", "in", "on", "at"];
+        if w.len() < 7 || self.count(w) > 1.0 {
+            return None;
+        }
+        let first = FIRST.iter().filter_map(|p| w.strip_prefix(p).map(|rest| (rest, format!("{p} {rest}"))));
+        let last = LAST.iter().filter_map(|p| w.strip_suffix(p).map(|rest| (rest, format!("{rest} {p}"))));
+        let two = first.chain(last).find(|(rest, s)| rest.len() > 3 && self.count(rest) >= 100.0 && self.known(rest) && self.pair_count(s) >= PAIR_MIN)?.1;
+        (!self.lexicon_near(w, 1).iter().any(|x| *x != w)).then_some(two)
+    }
+
+    /// spell.py run_together: two common words nobody writes as one ("diningroom", "theirown"), where they often stand side by side and no usual
+    /// word is a letter away ("importand" is "important").
+    fn run_together(&self, w: &str) -> Option<String> {
+        if let Some(two) = self.with_small_word(w) {
+            return Some(two);
+        }
+        if w.len() < 7 || self.count(w) > 3.0 {
+            return None;
+        }
+        let s = self.split(w).filter(|s| s.split(' ').count() == 2 && s.split(' ').all(|x| x.len() > 2) && self.pair_count(s) >= self.s.split_pair_min)?;
+        (!self.lexicon_near(w, 1).iter().any(|x| *x != w && self.count(x) >= 20.0)).then_some(s)
+    }
+
     /// nitpicky_model/spell.py candidates(): up to 3 ranked fixes and whether the first is sure; None if it isn't a misspelling.
     /// `context`: flag 4's label probabilities and the word's start in the sentence.
     pub fn candidates(&self, word: &str, left: &str, right: &str, context: Option<(&Context, usize)>) -> Option<Candidates> {
@@ -1285,7 +1362,8 @@ impl Spell {
             return Ok(None);
         }
         let tail: Vec<char> = word.chars().rev().take(3).collect();
-        if self.flags.skip && self.sw.chat_words && (self.chat.contains(&word.to_lowercase()) || (tail.len() == 3 && tail[0] == tail[1] && tail[1] == tail[2])) {
+        if self.flags.skip && self.sw.chat_words && (self.chat.contains(&word.to_lowercase())
+            || (tail.len() == 3 && tail[0] == tail[1] && tail[1] == tail[2] && self.first_letter(word).is_none())) {
             return Ok(None); // "yasss", "sooo": drawn out on purpose
         }
         // "partys", "bodys", "marryed": a y after a consonant
@@ -1296,6 +1374,9 @@ impl Spell {
                     return Ok(Some(Candidates { words: vec![fix], sure: true }));
                 }
             }
+        }
+        if let Some(two) = Some(word).filter(|w| is_lower(w)).and_then(|w| self.run_together(w)) {
+            return Ok(Some(Candidates { words: vec![two], sure: true }));
         }
         if let Some(c) = self.mined(word) {
             return Ok(Some(Candidates { words: vec![same_case(word, c)], sure: true }));
@@ -1323,6 +1404,9 @@ impl Spell {
         }
         if WORDS.other_languages.has(&w) || self.doer(&w) {
             return Ok(None); // "muy" is no "may"
+        }
+        if let Some(x) = self.first_letter(&w).filter(|_| word == w) {
+            return Ok(Some(Candidates { words: vec![x], sure: true }));
         }
         if self.flags.channel {
             let picked = self.channel_pick(word, &w, if self.flags.context { context } else { None }, if self.flags.context && context.is_some() { place } else { None }, opens)?;
@@ -1430,6 +1514,19 @@ impl Spell {
         }
     }
 
+    /// Whether chars[start..end] is part of a lowercase hyphenated compound whose other parts are dictionary words ("anti-sattelite"): prose,
+    /// unless it sits in a path or an address (easy_merge.spelling_edits, flag 14).
+    fn in_compound(&self, chars: &[char], start: usize, end: usize) -> bool {
+        let part = |c: char| c.is_ascii_alphabetic() || c == '-' || c == '/';
+        let a = start - chars[..start].iter().rev().take_while(|&&c| part(c)).count();
+        let b = end + chars[end..].iter().take_while(|&&c| part(c)).count();
+        let (all, word): (String, String) = (chars[a..b].iter().collect(), chars[start..end].iter().collect());
+        let wordy = |c: char| c.is_alphanumeric() || c == '_';
+        all.contains(['-', '/']) && all.matches('/').count() <= usize::from(end - start > 5) && !all.contains(|c: char| c.is_ascii_uppercase()) && all.split(['-', '/']).all(|p| !p.is_empty() && (p == word || self.known(p)))
+            && !a.checked_sub(1).is_some_and(|i| wordy(chars[i]) || "@#/\\.:".contains(chars[i]))
+            && !chars.get(b).is_some_and(|&c| wordy(c) || "@/".contains(c) || (c == '.' && chars.get(b + 1).is_some_and(|&d| wordy(d))))
+    }
+
     /// `edits` with keep_rerank: `keep` answers the main tagger's $KEEP probability at a word in each of the candidate sentences
     /// (needs `context`; without `keep` no rerank happens). `last`: the models' edits are in `taken`, so the second reading may add its own. A sure fix of a term or abbreviation the writer uses is left.
     pub fn edits_keep(&self, sentence: &str, taken: &[Edit], doc: Option<&Doc>, guard: bool, context: Option<&Context>,
@@ -1472,7 +1569,7 @@ impl Spell {
             let before = start.checked_sub(1).map(|i| chars[i]);
             let (a0, a1) = (chars.get(end).copied(), chars.get(end + 1).copied());
             // Part of a name, path or identifier ("conda-forge", "yii2", "@user"): not prose, so left alone.
-            if self.sw.identifiers && (before.is_some_and(|b| "@#/\\.:_-".contains(b) || is_char(&ND, b)) || a0.is_some_and(|a| is_char(&ND, a)) || a0 == Some('_')
+            if self.sw.identifiers && !self.in_compound(&chars, start, end) && (before.is_some_and(|b| "@#/\\.:_-".contains(b) || is_char(&ND, b)) || a0.is_some_and(|a| is_char(&ND, a)) || a0 == Some('_')
                 || (a0.is_some_and(|a| "@/.-".contains(a)) && a1.is_some_and(|a| is_char(&ALNUM, a)))) {
                 continue;
             }
@@ -1584,7 +1681,7 @@ mod tests {
         assert!(!s.term("ldap") && !s.sp_leave("ldap") && !s.own_ending("frequecies", "frequently", "frequencies"));
         (s.sp.terms, s.sp.ending, s.uses.terms) = (true, true, " ldap logit ".into());
         assert!(s.term("ldap") && s.term("LDAP") && s.sp_leave("logit") && !s.term("dap"));
-        for (w, model, fix, want) in [("frequecies", "frequently", "frequencies", true), ("celcius", "calcium", "celsius", true), ("recieve", "received", "receive", true),
+        for (w, model, fix, want) in [("frequecies", "frequently", "frequencies", true), ("therrefore", "there", "therefore", true), ("celcius", "calcium", "celsius", true), ("recieve", "received", "receive", true),
             ("choosed", "chose", "choose", true), ("thier", "there", "their", true), ("crached", "cached", "crashed", false), ("dont", "doesn't", "don't", true), ("parrent", "parents", "parent", true), ("apprecciate", "appreciating", "appreciate", false)] {
             assert_eq!(s.own_ending(w, model, fix), want, "{w}");
         }
@@ -1612,6 +1709,29 @@ mod tests {
         s.sp.mined = true;
         assert!(s.own_ending("personel", "personal", "personnel") && !s.own_ending("personel", "personnel", "personnel") && !s.sp_leave("personel"));
         assert_eq!(s.candidates("personel", "", "", None).unwrap().words, ["personnel"]);
+    }
+
+    /// Two common words run together ("diningroom"), the same cases as test-spell-sp.js.
+    #[test]
+    fn words_run_together() {
+        let mut s = tiny(Tier::Desktop, true);
+        for w in ["dining", "room"] {
+            s.lower.insert(w.into());
+            s.counts.insert(w.into(), 900.0);
+        }
+        s.pairs.insert("dining room".into(), 500.0);
+        assert_eq!(s.run_together("diningroom").as_deref(), Some("dining room"));
+        assert_eq!(s.run_together("roomdining"), None);
+        // a small word and a common one, from far fewer sightings
+        for w in ["lecturer", "personally", "waters"] {
+            s.lower.insert(w.into());
+            s.counts.insert(w.into(), 1600.0);
+        }
+        s.pairs.insert("lecturer of".into(), 5.0);
+        assert_eq!(s.run_together("lecturerof").as_deref(), Some("lecturer of"));
+        s.counts.extend([("personaly".to_string(), 4.0), ("watters".to_string(), 15.0)]);
+        assert!(s.plain_slip("personaly", "personally") && !s.plain_slip("watters", "waters"));
+        assert!(s.own_ending("diningroom", "dining", "dining room") && !s.own_ending("diningroom", "dining room", "dining room"));
     }
 
     /// `caps`: SP's "listed_caps" part, on in both tiers' sets.
@@ -1689,6 +1809,9 @@ mod tests {
         assert!(s.sp_same("dont", "doesn't") && s.sp_same("informations", "information is") && s.sp_same("childrens", "children") && !s.sp_same("mins", "minutes"));
         // only a noun that takes no -s: "thats" -> "that" and "someones" -> "someone" stay blocked
         assert!(!s.sp_same("thats", "that") && !s.sp_same("someones", "someone") && s.sp_same("feedbacks", "feedback"));
+        // a vowel typed as the key beside it is no abbreviation, and two letters swapped at the start are no new first letter
+        assert!(s.sp_same("wprk", "work") && s.sp_same("wlrks", "works") && !s.sp_same("wnts", "wants") && !s.sp_same("pfp", "pop"));
+        assert!(!risky("ehlpful", "helpful") && risky("hwo", "who") && risky("websocket", "socket") && risky("ehlpful", "shelfful"));
         assert!(s.foreign_min("Da domani a Padova va in scena Flormart", s.sp_foreign_min()) && !s.foreign_min("I do not want this to go", 2.0));
         assert!(s.sp().foreign_text && s.sp_foreign_min() == 2.0);
         let b = tiny(Tier::Browser, true); // SP_BROWSER: SP1 minus "common"

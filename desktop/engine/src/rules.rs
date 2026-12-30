@@ -41,7 +41,7 @@ switches! {
     contractions = "contractions", spacing = "spacing", context = "context", channel = "channel", spell_first = "spell-first",
     real_words = "real-words", missing_words = "missing-words", split_stops = "split-stops", run_ons = "run-ons", long_sentences = "long-sentences",
     cap1 = "cap1", capitals = "capitals", bracket = "bracket", title = "title", overreg = "overreg", semi = "semi", contractions_missing_apostrophe = "contractions-missing-apostrophe", phrases = "phrases", name_capitals = "name-capitals", split = "split", too = "too",
-    dup = "dup", than = "than", spelling_dialect = "spelling-dialect", stray_quote = "stray-quote", lower_guard = "lower-guard", final_stop = "final-stop", chat_words = "chat-words",
+    dup = "dup", than = "than", spelling_dialect = "spelling-dialect", oxford_comma = "oxford-comma", no_oxford_comma = "no-oxford-comma", stray_quote = "stray-quote", lower_guard = "lower-guard", final_stop = "final-stop", chat_words = "chat-words",
     inline_code = "inline-code", quoted = "quoted", names = "names", foreign = "foreign", affix = "affix", risky = "risky", web_words = "web-words",
     abbreviations = "abbreviations", identifiers = "identifiers", repeated_terms = "repeated-terms", dropped_g = "dropped-g",
     quote_marks = "quote-marks", dialect = "dialect", references = "references", change_limit = "change-limit", ai_words = "ai-words",
@@ -136,25 +136,25 @@ mod tests {
     fn the_ids_are_rules_jsons_in_order() {
         let file: Vec<&str> = FILE.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(RULE_IDS, &file[..]);
-        assert_eq!(RULE_IDS.len(), 55);
+        assert_eq!(RULE_IDS.len(), 57);
     }
 
     #[test]
     fn defaults_overrides_unknown_ids() {
         let d = RuleSet::default();
-        assert!(d.on("cap1") && !d.on("capitals") && d.on("references") && !d.on("no-such-rule"));
+        assert!(d.on("cap1") && d.on("capitals") && d.on("references") && !d.on("no-such-rule"));
         assert_eq!(d.hash(), 0);
-        let off = RuleSet::new([("cap1", false), ("capitals", true), ("no-such-rule", true)]);
-        assert!(!off.on("cap1") && off.on("capitals") && !off.on("no-such-rule"));
+        let off = RuleSet::new([("cap1", false), ("capitals", false), ("no-such-rule", true)]);
+        assert!(!off.on("cap1") && !off.on("capitals") && !off.on("no-such-rule"));
         assert_ne!(off.hash(), 0);
         assert_ne!(off.hash(), RuleSet::new([("cap1", false)]).hash());
         // an override equal to the default is the default set
-        assert_eq!(RuleSet::new([("cap1", true), ("capitals", false)]), d);
+        assert_eq!(RuleSet::new([("cap1", true), ("capitals", true)]), d);
         assert_eq!(RuleSet::new([("bogus", true)]).hash(), 0, "an unknown id alone changes nothing, not even the cache key");
         assert_eq!(RuleSet::from_text(r#"{"cap1": false, "x": 3, "dup": "no"}"#), RuleSet::new([("cap1", false)]));
         assert_eq!(RuleSet::from_text("not json"), d);
         assert_eq!(RuleSet::from_text("[1]"), d);
         let sw = off.sw();
-        assert!(!sw.cap1 && sw.capitals && sw.spelling && Sw::default() == d.sw());
+        assert!(!sw.cap1 && !sw.capitals && sw.spelling && Sw::default() == d.sw());
     }
 }

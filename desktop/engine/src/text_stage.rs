@@ -47,7 +47,7 @@ const W: &str = r"\p{L}\p{N}_";
 pub(crate) static LONE_I: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(r"(?<![{W}'’@#/.-])(?<!(?<![{W}])a )(?<!(?<![{W}])the )i(?=['’](?:m|ve|ll|d)(?![{W}])|[\s,;:!?)]|\.(?:\s|$)|$)"))
 });
-static CAP_I: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?<![{W}'’@#/.-])I(?=['’](?:m|ve|ll|d)(?![{W}])|[\s,;:!?)]|\.(?:\s|$)|$)")));
+pub(crate) static CAP_I: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?<![{W}'’@#/.-])I(?=['’](?:m|ve|ll|d)(?![{W}])|[\s,;:!?)]|\.(?:\s|$)|$)")));
 static CAP_START: LazyLock<Regex> = LazyLock::new(|| re(r"^([a-z][a-z'’]*)(\S*)"));
 static TAIL: LazyLock<Regex> = LazyLock::new(|| re(r#"^[,;:!?)"]*\.?$"#));
 

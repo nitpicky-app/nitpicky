@@ -52,5 +52,5 @@ globalThis.NitpickyTextStage = (() => {
     return textStage(original, out, ctx);
   }
 
-  return { textStage, textStageWith, capStarts, CAP1, LONE_I };
+  return { textStage, textStageWith, capStarts, CAP1, LONE_I, CAP_I };
 })();

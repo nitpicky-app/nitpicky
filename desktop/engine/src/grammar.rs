@@ -22,7 +22,7 @@ use crate::heads::{slice, upper_first, Heads, Possessive, PunctHead, SoundAlike,
 use crate::runons::RunOns;
 use crate::spell::{words_of, Context, Spell, Tier};
 use crate::tagger::{read_json, Tagger};
-use crate::text_stage::{text_stage_traced, TextCtx, LONE_I};
+use crate::text_stage::{text_stage_traced, TextCtx, CAP_I, LONE_I};
 use crate::word_split::{js_space, WordSplit, JS_NOT_SPACE, JS_SPACE_CLASS};
 use fancy_regex::{Captures, Regex};
 use serde::Serialize;
@@ -50,7 +50,7 @@ const MODALS: [&str; 6] = ["could", "would", "should", "must", "might", "may"];
 const PERFECT: [&str; 5] = ["have", "has", "had", "'ve", "having"];
 const EXPANSIONS: [(&str, &[&str]); 5] = [("you're", &["you are", "you"]), ("it's", &["it is", "it has", "it"]), ("they're", &["they are", "they"]),
     ("we're", &["we are", "we"]), ("who's", &["who is", "who"])];
-const NOT_ENDS: [&str; 17] = ["e.g", "i.e", "etc", "vs", "mr", "mrs", "ms", "dr", "prof", "st", "jr", "sr", "no", "fig", "approx", "cf", "al"];
+const NOT_ENDS: [&str; 24] = ["e.g", "i.e", "etc", "vs", "mr", "mrs", "ms", "dr", "prof", "st", "jr", "sr", "no", "fig", "approx", "cf", "al", "esp", "incl", "wrt", "cp", "resp", "ca", "viz"];
 const NO_LARGE: &str = "thorough mode needs the large model: no large/model.onnx or large/model.int8-heads.onnx in the grammar folder";
 const FLAG_MIN: f64 = 0.6; // the run-on fixer's quiet flag, as grammar-engine.js creates it
 // easy_merge.merge's flag 10 (SPELL_FIRST "nonword"): a clitic alone is no word, so "dotn" -> "n't" is a model edit that isn't one
@@ -61,7 +61,9 @@ const TO_ING: [&str; 26] = ["forward", "used", "close", "closer", "committed", "
     "accustom", "similar", "contribute", "contributes", "contributed", "contributing", "closest", "addition", "lead", "leads", "leading", "prior"];
 const AGREES: [&str; 10] = ["am", "is", "are", "was", "were", "has", "have", "do", "does", "don't"];
 const PLURAL_SUBJECTS: [&str; 4] = ["i", "you", "we", "they"];
-static ASKS_WHERE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^ (?:you|they|we) [a-z]+ing\b"));
+static THIRD_S: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^ (?:[a-z]+ ){0,2}[a-z]+sss\b"));
+static ASKS_WHERE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^ (?:you|they|we) (?:[a-z]+ing|go|went|live|lived|put|get|got|find|found|work|worked|buy|bought|come|came|eat|ate|stay|stayed|see|saw|keep|kept|park|parked|sleep|slept)\b"));
+static PLURAL_OF: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:neither|either|none) of (?:my|the|his|her|our|your|their|these|those) $"));
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /// a month and its day: "febuary 3rd"
 static DAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ \S+ (?:the )?[0-9]{1,2}(?:st|nd|rd|th)?\b").expect("constant pattern"));
@@ -103,12 +105,15 @@ static NEW_END: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?<=[\p{{L}}\p{
 static MARK: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"({JS_NOT_SPACE}?)([{JS_SPACE_CLASS}]?)[,.;:!?](?=[{JS_SPACE_CLASS}]|$)")));
 static SPACE_BEFORE_MARK: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?<={W}) ([.,;:!?])(?=[{JS_SPACE_CLASS}]|$)")));
 // easy_merge.START (flag 9, rule "capitals"): a sentence start, with the word before the stop (m[2]), an opening mark (m[3]) and the lowercase word (m[4])
-static START: LazyLock<Regex> = LazyLock::new(|| re(r#"(^|(\S*?)[.!?]\s+)(["'(]?)([a-z][a-z'’]*)(?=[\s,;:!?)"]|\.(?:\s|$)|$)"#));
+static START: LazyLock<Regex> = LazyLock::new(|| re(r#"(^|(\S*?)[.!?]\s+)(["'(]?)([a-z][a-z'’]*)(?=[\s,;!?)"]|[.:](?:\s|$)|$)"#)); // "http://" is no word
+// easy_merge.NUMBER_HYPHEN: a hyphen the model puts after a number stands alone in its tokens: "a five - day trip"
+static NUMBER_HYPHEN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(?<![A-Za-z0-9])([0-9]+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty|forty|fifty|sixty|ninety|hundred) - ([a-z]+)( - (?=old))?"));
 static DOUBLE_STOP: LazyLock<Regex> = LazyLock::new(|| re(r"(?<!\.)\.\.(?!\.)"));
 static CHUNK: LazyLock<Regex> = LazyLock::new(|| re(&format!("{JS_NOT_SPACE}+")));
 // spacing()'s "not prose" test, /[/@\:_=<>#\d(){}\[\];]|www|\.(?:com|...|html?)\b/i, run on the chunk with ASCII letters lowered
 static NOT_PROSE: LazyLock<Regex> = LazyLock::new(|| re(r"[/@:_=<>#0-9(){}\[\];]|www|\.(?:com|org|net|io|js|py|pdf|txt|html?)(?![A-Za-z0-9_])"));
-static GLUED: LazyLock<Regex> = LazyLock::new(|| re(r"([A-Za-z]{2,})([.?!,])([A-Za-z]{2,})(?=[^A-Za-z]|$)"));
+static GLUED: LazyLock<Regex> = LazyLock::new(|| re(r"([A-Za-z]{2,})([.?!,])(?=([A-Za-z]{2,}|I)(?:[^A-Za-z]|$))"));
+static COMMA_LATE: LazyLock<Regex> = LazyLock::new(|| re(r"(?<=[A-Za-z]) ,(?=[A-Za-z]{2,})")); // "apples ,bananas"
 // capitalAfterNewStop's /(\b[\w.]+)([.!?]) ([a-z]\w*)/g with an ASCII \b
 static NEW_STOP: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"((?:(?<={W})(?!{W})|(?<!{W})(?={W}))[A-Za-z0-9_.]+)([.!?]) ([a-z]{W}*)")));
 static LOWER_AFTER_SPACE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^([{JS_SPACE_CLASS}]+)(\p{{Ll}})")));
@@ -391,17 +396,29 @@ fn is_lower_ascii(w: &str) -> bool {
 }
 
 /// easy_merge.capital_after_new_stop: a sentence end an edit put in ("twice. he") gets its capital.
-/// easy_merge.case_rules' flag 9 (rule "capitals", off by default): in text with capitals, a lone lowercase i (and i'm, i've, i'll, i'd) and a
+/// Whether a text otherwise uses capitals: it starts with one, or has a capital "I" (easy_merge.tidy_caps).
+fn tidy_caps(text: &str) -> bool {
+    text.trim_start_matches(|c: char| "\"'“‘([*-_ \t\n".contains(c)).starts_with(char::is_uppercase) || CAP_I.is_match(text).unwrap_or(false)
+}
+
+/// easy_merge.case_rules' flag 9 (rule "capitals"): in text with capitals, a lone lowercase i (and i'm, i've, i'll, i'd) and a
 /// lowercase dictionary word after . ? ! get capitals: inside the sentence, and at its start when a stop comes before it (`after_stop`). A
-/// text's first word is left, and so are words after an abbreviation ("e.g. this", "U.S. dollar", "A. Smith").
-fn capitals(out: &str, after_stop: bool, known: &dyn Fn(&str) -> bool) -> String {
-    let fixed = LONE_I.replace_all(out, "I");
+/// text's first word is left, and so are words after an abbreviation ("e.g. this", "U.S. dollar", "A. Smith", "collab. and").
+fn capitals(out: &str, after_stop: bool, tidy: bool, known: &dyn Fn(&str) -> bool, chat: &dyn Fn(&str) -> bool) -> String {
+    let fixed = LONE_I.replace_all(out, |m: &Captures<'_, str>| {
+        let next = out[m.get(0).unwrap().end()..].trim_start(); // "Supernatural i Fringe"
+        if next.starts_with(|c: char| c.is_ascii_uppercase()) && out[m.get(0).unwrap().end()..].starts_with(char::is_whitespace) { "i" } else { "I" }
+    });
+    if !tidy {
+        return fixed.into_owned();
+    }
     START.replace_all(&fixed, |m: &Captures<'_, str>| {
         let pre = m.get(1).map_or("", |g| g.as_str());
         let before = m.get(2).map_or("", |g| g.as_str());
         let (quote, word) = (m.get(3).map_or("", |g| g.as_str()), &m[4]);
-        let abbreviation = !before.is_empty() && (NOT_ENDS.contains(&before.to_lowercase().as_str()) || before.contains('.') || before.chars().count() == 1);
-        if (pre.is_empty() && !after_stop) || abbreviation || !known(word) {
+        let abbreviation = !before.is_empty() && (NOT_ENDS.contains(&before.to_lowercase().as_str()) || before.contains('.') || before.chars().count() == 1
+            || (before.chars().all(|c| c.is_ascii_lowercase()) && !chat(before) && !known(before)));
+        if (pre.is_empty() && !after_stop) || (!pre.is_empty() && before.is_empty()) || abbreviation || NOT_ENDS.contains(&word) || chat(word) || !known(word) {
             m[0].to_string()
         } else {
             format!("{pre}{quote}{}", upper_first(word))
@@ -806,7 +823,7 @@ impl Grammar {
     /// easy_merge.spacing(): a missing space after a stop, question mark or comma between two ordinary words ("draft.Can",
     /// "neutral,ground"), never in numbers, addresses, file names, code or abbreviations. Needs the dictionary.
     fn spacing(spell: &Spell, text: &str) -> String {
-        CHUNK.replace_all(text, |chunk: &Captures<'_, str>| {
+        CHUNK.replace_all(&COMMA_LATE.replace_all(text, ", "), |chunk: &Captures<'_, str>| {
             let chunk = &chunk[0];
             if NOT_PROSE.is_match(&chunk.to_ascii_lowercase()).unwrap_or(false) {
                 return chunk.to_string();
@@ -814,8 +831,8 @@ impl Grammar {
             GLUED.replace_all(chunk, |c: &Captures<'_, str>| {
                 let (left, mark, right) = (&c[1], &c[2], &c[3]);
                 let capital = right.starts_with(|c: char| c.is_ascii_uppercase()) && is_lower_ascii(&right[1..]);
-                if is_lower_ascii(left) && spell.known(left) && spell.known(&right.to_lowercase()) && (mark == "," || capital) {
-                    format!("{left}{mark} {right}")
+                if is_lower_ascii(if mark == "," { &left[1..] } else { left }) && spell.known(&left.to_lowercase()) && (right == "I" || (spell.known(&right.to_lowercase()) && (mark == "," || capital))) {
+                    format!("{left}{mark} ")
                 } else {
                     c[0].to_string()
                 }
@@ -830,6 +847,9 @@ impl Grammar {
         trace.step(&out, None);
         if !tokenized(src) {
             out = SPACE_BEFORE_MARK.replace_all(&out, "$1").into_owned();
+            if !src.contains(" - ") {
+                out = NUMBER_HYPHEN.replace_all(&out, |c: &Captures<'_, str>| format!("{}-{}{}", &c[1], &c[2], if c.get(3).is_some() { "-" } else { "" })).into_owned();
+            }
             trace.step(&out, None);
             if let (Some(spell), true) = (&self.spell, self.sw.spacing) {
                 out = Grammar::spacing(spell, &out);
@@ -949,7 +969,23 @@ impl Grammar {
 
     /// `correct_with` with the whole message the sentence is in ("foreign_text": a message in another language is left alone).
     pub fn correct_in(&mut self, sentence: &str, thorough: bool, doc: &[(String, bool)], caps: bool, message: &str) -> Result<Reply, String> {
-        self.merge_in(sentence, thorough, doc, caps, message, None)
+        let Some(low) = self.shouted(sentence) else { return self.merge_in(sentence, thorough, doc, caps, message, None) };
+        // A sentence in capitals is read in small letters, and what comes back is put in capitals: the models don't know "HAVE", and made "DOG" "DOGs"
+        let up = |s: String| s.to_uppercase();
+        let big = |list: Vec<Edit>| list.into_iter().map(|e| Edit { replacement: up(e.replacement), ..e }).collect();
+        let r = self.merge_in(&low, thorough, doc, false, &message.to_lowercase(), None)?;
+        Ok(Reply { content: up(r.content), flagged: r.flagged.map(up), optional: big(r.optional), maybe: big(r.maybe), unknown: r.unknown.into_iter().map(up).collect(), ..r })
+    }
+
+    /// The sentence in small letters when it is typed in capitals: four words or more, most of them words the dictionary has ("NASA FBI CIA DOJ" isn't).
+    fn shouted(&self, sentence: &str) -> Option<String> {
+        if sentence.chars().any(char::is_lowercase) || !sentence.chars().all(|c| c.to_lowercase().count() == 1 && c.to_lowercase().all(|l| l.to_uppercase().count() == 1)) {
+            return None;
+        }
+        let low = sentence.to_lowercase();
+        let words: Vec<&str> = low.split(|c: char| !(c.is_alphabetic() || c == '\'' || c == '’')).filter(|w| w.chars().count() > 1).collect();
+        let spell = self.spell.as_ref()?;
+        (words.len() >= 4 && words.iter().filter(|w| spell.known(w)).count() * 10 >= words.len() * 6).then_some(low)
     }
 
     /// The 12B's spelling layer (consolidate.setup("12b"): everyday_layers.spelled = easy_merge.merge(sentence, careful, None,
@@ -1075,7 +1111,8 @@ impl Grammar {
                 };
                 let mut ask = |asks: &[(Vec<String>, usize)]| keep_batch(&self.tagger, &self.split, &mut asked, asks, Some(sentence));
                 let firsts = spell.edits_batch(sentence, &[], spell_doc.as_ref(), true, context.as_ref(), if rerank { Some(&mut ask) } else { None }, false)?;
-                let ending = |e: &Edit, f: &Edit| (e.start, e.end) == (f.start, f.end) && spell.own_ending(&slice(&src, e.start, e.end), &e.replacement, &f.replacement);
+                // the layer's fix keeps the typo's ending, or the model has another word for it ("reqquest" -> "ask for")
+                let ending = |e: &Edit, f: &Edit| (e.start, e.end) == (f.start, f.end) && { let old = slice(&src, e.start, e.end); spell.own_ending(&old, &e.replacement, &f.replacement) || crate::edits::swaps_words(&old, &e.replacement) };
                 firsts.into_iter().filter(|f| !main.iter().any(|e| over(e, f) && !junk(e) && !ending(e, f))).collect()
             }
             _ => Vec::new(),
@@ -1108,7 +1145,14 @@ impl Grammar {
         let misread = |e: &Edit| {
             let (old, new) = (slice(&src, e.start, e.end).to_lowercase(), e.replacement.to_lowercase());
             // "a dentist appointment" is right as it is
-            new.strip_suffix("'s") == Some(old.as_str()) && { let next = slice(&src, e.end, src.len()); let next = next.trim_start(); next.starts_with("ap") && next.contains("ointment") }
+            new.strip_suffix("'s") == Some(old.as_str()) && { let next = slice(&src, e.end, src.len()); let next = next.trim_start(); next.starts_with("ap") && next.contains("oint") }
+                // "do these words mean", not "word's"
+                || old.ends_with('s') && new == format!("{}'s", &old[..old.len() - 1]) 
+                    && (slice(&src, e.end, src.len()).starts_with(" them") // "the rules themselves"
+                        || PLURAL_OF.is_match(&slice(&src, 0, e.start)).unwrap_or(false) // "neither of my brothers like", not "brother's"
+                        || first.iter().any(|f| f.end + 1 == e.start && (f.replacement.ends_with("these") || f.replacement.ends_with("those"))))
+                // "thats fine" is "that's fine", not "that fine"
+                || matches!(old.as_str(), "thats" | "whats" | "hes" | "shes" | "theres" | "wheres" | "whos" | "heres") && new == old[..old.len() - 1]
                 || !new.is_empty() && old.split(' ').any(|w| crate::spell::slang(w) && !new.contains(w))
                 // "gave me sum money": no "a" before the table's "some"
                 || [" a", " an"].iter().any(|a| new.trim_end() == old.trim_end().to_string() + a) && phrases.iter().any(|(f, _)| f.start == e.start + old.trim_end().chars().count() + 1)
@@ -1120,6 +1164,7 @@ impl Grammar {
                 || old == "please" && new == "pleased" && phrases.iter().any(|(f, _)| f.end + 1 == e.start)
                 || new.trim().is_empty() && matches!(old.trim(), "a" | "an") && phrases.iter().any(|(f, _)| f.start == e.end || f.start == e.end + 1)
                 // "move it to thrusday": no "too" before a name
+                || old == "on" && new == "on a" && slice(&src, e.end, src.len()).starts_with(" safari")
                 || old == "to" && new == "too" && self.spell.as_ref().is_some_and(|s| s.name_next(&slice(&src, e.end, src.len())))
                 // "in febuary 1998": "on" is for a day
                 || old == "in" && new == "on" && first.iter().any(|f| f.start == e.end + 1 && MONTHS.contains(&f.replacement.as_str())) && !DAY.is_match(&slice(&src, e.end, src.len())).unwrap_or(false)
@@ -1129,16 +1174,24 @@ impl Grammar {
                 || new.ends_with("ing") && !old.ends_with("ing") && { let before = slice(&src, 0, e.start).to_lowercase(); let mut w = before.split_ascii_whitespace().rev(); w.next() == Some("to") && !w.next().is_some_and(|x| TO_ING.contains(&x)) }
                 // "He is lisening": nothing is wrong with "is" once the word after it is "listening"
                 || new.trim().is_empty() && AGREES.contains(&old.trim()) && first.iter().any(|f| f.start >= e.end && f.start <= e.end + 1 && f.replacement.ends_with("ing"))
+                || AGREES.contains(&old.as_str()) && AGREES.contains(&new.as_str()) && THIRD_S.is_match(&slice(&src, e.end, src.len())).unwrap_or(false) // "your addresss" is one address
                 || old == "where" && new == "were" && ASKS_WHERE.is_match(&slice(&src, e.end, src.len())).unwrap_or(false)
                 || AGREES.contains(&old.as_str()) && AGREES.contains(&new.as_str()) && first.iter().any(|f| f.end + 1 == e.start && PLURAL_SUBJECTS.contains(&f.replacement.to_lowercase().as_str()))
         };
-        let mut kept: Vec<Edit> = first.iter().cloned().chain(main.into_iter().filter(|e| !misread(e) && !first.iter().any(|f| over(e, f)) && !rules_new::echoes(sentence, e, &phrases))).collect();
+        // "However their are": the table and the model both add the comma
+        let one_comma = |mut e: Edit| {
+            if e.replacement.starts_with(',') && first.iter().any(|f| f.end == e.start && f.replacement.ends_with(',')) {
+                e.replacement.remove(0);
+            }
+            e
+        };
+        let mut kept: Vec<Edit> = first.iter().cloned().chain(main.into_iter().map(one_comma).filter(|e| !misread(e) && !first.iter().any(|f| over(e, f)) && !rules_new::echoes(sentence, e, &phrases))).collect();
         // "Who's car is" -> "Whose car is" (rules_new.py whose_edits), before the head's own
         let whose = if sw.soundalike { rules_new::whose_edits(sentence) } else { Vec::new() };
         let sound: Vec<Edit> = whose.into_iter().chain(self.sound.as_ref().map_or(Vec::new(), |s| undress(s.edits_with(&one[0], &cands, sw.names)))).collect();
         kept = rules_new::mend(sentence, kept);
         let sound: Vec<Edit> = sound.into_iter().filter(|e| !misread(e)).collect();
-        for (e, rule) in sound.into_iter().map(|e| (e, "soundalike")).chain(undress(possessive).into_iter().map(|e| (e, "possessive"))) {
+        for (e, rule) in sound.into_iter().map(|e| (e, "soundalike")).chain(undress(possessive).into_iter().filter(|e| !misread(e)).map(|e| (e, "possessive"))) {
             if free(&kept, &e) {
                 tags.insert((e.start, e.end), rule);
                 kept.push(e);
@@ -1215,8 +1268,8 @@ impl Grammar {
         let lower = flags.lower_guard && !caps;
         let low = |t: String| if lower { t.to_lowercase() } else { t };
         // After the final stop and the text fixes, before the lower guard (easy_merge.case_rules)
-        let cased = |t: String| match (&self.spell, sw.capitals && caps) {
-            (Some(spell), true) => capitals(&t, self.after_stop, &|w| spell.known(w)),
+        let cased = |t: String| match (&self.spell, sw.capitals && caps && !alien) {
+            (Some(spell), true) if !spell.foreign(&t) => capitals(&t, self.after_stop, tidy_caps(message), &|w| spell.known(w), &|w| spell.is_chat(w)),
             _ => t,
         };
         let optional = optional.into_iter().map(|e| Edit { replacement: low(e.replacement), ..e }).collect();
@@ -1357,6 +1410,20 @@ mod tests {
         let src: Vec<char> = "Send me you're you're address.".chars().collect();
         let twice = SoundCandidate { start: 15, end: 21, replacement: "your".into(), p: 0.7, set: 3 };
         assert_eq!(agree_tagged(&src, del(14, 21), std::slice::from_ref(&twice), None), (del(14, 21), false));
+    }
+
+    #[test]
+    fn capitals_after_a_real_stop() {
+        // test_rules_new.py's test_capitals_flag_9
+        let known = |w: &str| w != "experim";
+        let cap = |s: &str, after: bool, tidy: bool| capitals(s, after, tidy, &known, &|w| w == "lol");
+        assert_eq!(cap("I went home. then i slept. and i'm tired", false, true), "I went home. Then I slept. And I'm tired");
+        assert_eq!(cap("the branches", true, true), "The branches");
+        assert_eq!(cap("my friend Ahmed said i should go. he left", false, false), "my friend Ahmed said I should go. he left");
+        for same in ["the branches", "Read this. http://example.com is up", "It is an experim. and more", "All that. etc.", "It is on the site. . . and more", "Is it good? lol yes", "The film Supernatural i Fringe"] {
+            assert_eq!(cap(same, false, true), same);
+        }
+        assert!(tidy_caps("Hello there") && tidy_caps("well, I left") && !tidy_caps("we saw NASA"));
     }
 
     #[test]

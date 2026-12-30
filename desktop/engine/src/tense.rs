@@ -29,6 +29,7 @@ static MODALS: LazyLock<Set> = LazyLock::new(|| set("will would can could shall 
 static BARE_BEFORE: LazyLock<Set> = LazyLock::new(|| set("help helps helped helping let lets letting make makes made making"));
 static NOT_PAST: LazyLock<Set> = LazyLock::new(|| set("hundred sacred naked"));
 static JOINS: LazyLock<Set> = LazyLock::new(|| set("and but so then or"));
+static WISHES: LazyLock<Set> = LazyLock::new(|| set("want wants need needs hope hopes wish wishes")); // still true after a past verb: "I received the wrong size and want to exchange it"
 static PAST_TIME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(?:yesterday|ago|last\s+(?:night|week|weekend|month|year|summer|winter|spring|autumn|fall|time|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in\s+the\s+past|ancient|(?:at|during)\s+th(?:at|ose)\s+times?|back\s+then|in\s+those\s+days)\b").unwrap()
 });
@@ -188,7 +189,7 @@ fn heard_have(before: &[String], a: &[String], b: &[String], after: &[String]) -
 fn joined(o: &str, n: &str, shift: char, before: &[String], after: &[String]) -> bool {
     let finite = |w: &str| FINITE.iter().chain([&MIGHT]).any(|f| f.0 == w);
     let near = plain(before);
-    if finite(o) || finite(n) || !near[near.len().saturating_sub(3)..].iter().any(|w| has(&JOINS, w)) {
+    if finite(o) || finite(n) || has(&WISHES, o) || !near[near.len().saturating_sub(3)..].iter().any(|w| has(&JOINS, w)) {
         return false;
     }
     let (p, d) = tenses(&[], before, &[]);
@@ -232,7 +233,8 @@ pub(crate) fn moves_tense(src: &str, head: &str, old: &str, new: &str, tail: &st
     if have < 0 && perfect < 0 {
         return true;
     }
-    if have > 0 && perfect > 0 && !heard_have(&before, &a, &b, &after) {
+    let spelled = added.iter().filter(|w| *w == "have" || *w == "has").any(|w| gone.iter().any(|x| forms(x).is_empty() && crate::edits::similarity(w, x) >= 0.75)); // "hvae" -> "have"
+    if have > 0 && perfect > 0 && !spelled && !heard_have(&before, &a, &b, &after) {
         let next = || [&b[at(&b, &added[0]) + 1..], &after[..]].concat().first().is_some_and(|w| past(w));
         if tenses(&before, &a, &after) != (false, false) || (added.len() == 1 && next()) {
             return true;

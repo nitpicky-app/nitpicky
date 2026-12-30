@@ -15,8 +15,8 @@ globalThis.NitpickyRules = (() => {
   const TABLE = [
     ["grammar-model", true], ["easy-model", true], ["soundalike", true], ["possessive", true], ["spelling", true], ["contractions", true],
     ["spacing", true], ["context", true], ["channel", true], ["spell-first", true], ["real-words", true], ["missing-words", true],
-    ["split-stops", true], ["run-ons", true], ["long-sentences", true], ["cap1", true], ["capitals", false], ["bracket", true],
-    ["title", true], ["overreg", true], ["semi", true], ["contractions-missing-apostrophe", true], ["phrases", true], ["name-capitals", false], ["split", true], ["too", true], ["dup", true], ["than", true], ["spelling-dialect", true],
+    ["split-stops", true], ["run-ons", true], ["long-sentences", true], ["cap1", true], ["capitals", true], ["bracket", true],
+    ["title", true], ["overreg", true], ["semi", true], ["contractions-missing-apostrophe", true], ["phrases", true], ["name-capitals", true], ["split", true], ["too", true], ["dup", true], ["than", true], ["spelling-dialect", true], ["oxford-comma", false], ["no-oxford-comma", false],
     ["stray-quote", true], ["lower-guard", true], ["final-stop", true], ["chat-words", true], ["inline-code", true], ["quoted", true],
     ["names", true], ["foreign", true], ["affix", true], ["risky", true], ["web-words", true], ["abbreviations", true],
     ["identifiers", true], ["repeated-terms", true], ["dropped-g", true], ["quote-marks", true], ["dialect", true], ["references", true],

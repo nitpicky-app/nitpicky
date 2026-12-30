@@ -18,12 +18,14 @@ globalThis.NitpickySpell = (() => {
   //   english          everyday words no neighbouring language writes the same way: they say a message is English (foreign)
   //   other_languages  everyday words of other languages that are no English word: two of them, a quarter of the words, and the text is not English
   //   slang            everyday online words the dictionary doesn't have: nobody who types "smol" or "rlly" means "symbol" or "ally" (added to spelling.json's chat list)
+  //   filtered         words the web text the counts come from was cleaned of: each is taken as seen 400 times, so a slip of one is not turned into another word
   //   listed_off       entries of the misspelling list that are words of their own, names, or slips of something else ("eles": "else")
+  //   after_letter     words one letter stands before in a term ("pvalue", "bschool"): that letter is no slip (firstLetter)
   //   short_words      the one- and two-letter words a run-together word may hold ("alot"), and not "rd" or "es"
   //   names            names everybody writes: days, months, places, languages, holidays and the big apps. The dictionary's other names are never offered as a fix
   //   names_follow     a capitalized word after these is one of `names` or like them, rarely a person
   // BEGIN words table
-  const WORDS_JSON = `{"english":"i see live get go would should could just please need want know think time day today tonight who why there here been not does from about because like good was were them him yes but call tell some is the you my we to and for of it this he she have with your what are that can how did will our they his her when where im dont cant its ive","other_languages":"que el la los las una por para con es esta estoy muy hoy del pero como gracias gusta nada hacer donde soy je elle nous vous est sont pas les des du et avec ce cette mais au aux dans qui va suis merci soir fait che di della sono gli ci mio bene oggi ich wir das der dem ist sind nicht und ein eine mit auf heute morgen wie habe ik het een niet naar dat voor hoe zijn wij gaan voce nao uma muito eu amanha jeg det ikke hvor jag och att inte en saya tidak apa yang itu ako ang nie jest sie dobro bir hai kya nahi mujhe","slang":"wknd wknds mtg mtgs pkt pkts rcpt rcpts brkt brkts hdr hdrs tankless overbake overbakes overbaked overbaking overmix overmixed overmixing counterpush brooming inviable lordy pleco plecos qotsa otw cringey usb cpu gpu ceo diy govt sec secs amt pto eow eod coed tues weds atm ram cod stan boi gurl coz cus mofo sis collab collabs cutie kdrama cdrama okey yeh naw alr kys hru whew hehe heh glhf wth wtaf ez broo plss wdym presh poggers def deff bday bdays wya ong broski bussin sadge monkas gow gowr gtav botw totk boutta shoulda coulda woulda soz abt sesh afk goated finna vibin vibing cringy yummers sponcon oomf genz shrooms butthole hella heckin pupper smol thicc wifey purty stans mutuals gyatt fanum icks babygirl unalive unalived weeb husbando lofi rager appt yayy rlly thurs aight yall hrs soo nite tonite nopal nopales scrivening scrivener","listed_off":"frome cmo efel missen mohammedans muhammadan unplease casion aircrafts thn holliday torpedos embargos funguses villify clas blessure gya halp dum wiew larg tje eles unoperational unconfortability disparingly leibnitz cxan nestin dyas","short_words":"a i am an as at be by do go he hi if in is it me my no of oh ok on or so to up us we","names":"Monday Tuesday Wednesday Thursday Friday Saturday Sunday January February April June July August September October November December America Canada Mexico Brazil Argentina Colombia Peru Chile Venezuela Cuba Jamaica England Britain Scotland Ireland Wales France Germany Spain Italy Portugal Netherlands Belgium Switzerland Austria Poland Sweden Norway Denmark Finland Iceland Greece Hungary Romania Bulgaria Croatia Serbia Ukraine Russia Israel Palestine Jordan Lebanon Syria Iraq Iran Yemen Kuwait Qatar Bahrain Oman Egypt Morocco Tunisia Algeria Libya Sudan Somalia Ethiopia Kenya Uganda Tanzania Nigeria Ghana Zimbabwe India Pakistan Bangladesh Afghanistan Nepal China Japan Korea Taiwan Vietnam Thailand Malaysia Singapore Indonesia Philippines Cambodia Australia Europe Africa Asia Antarctica London Paris Berlin Munich Madrid Barcelona Rome Milan Venice Vienna Amsterdam Brussels Dublin Edinburgh Glasgow Manchester Liverpool Birmingham Moscow Istanbul Athens Lisbon Prague Budapest Warsaw Stockholm Copenhagen Tokyo Beijing Shanghai Bangkok Mumbai Delhi Dubai Cairo Jerusalem Sydney Melbourne Toronto Vancouver Montreal Chicago Boston Houston Dallas Seattle Philadelphia Atlanta Denver Detroit Miami Orlando Minneapolis Pittsburgh Cincinnati Hollywood Brooklyn Manhattan California Florida Texas Arizona Nevada Oregon Washington Colorado Michigan Illinois Ohio Pennsylvania Massachusetts Connecticut Virginia Carolina Tennessee Kentucky Louisiana Mississippi Alabama Arkansas Oklahoma Missouri Minnesota Wisconsin Nebraska Kansas Montana Wyoming Hawaii Alaska Maryland Delaware English Spanish French German Italian Chinese Japanese Korean Portuguese Russian Arabic American British Canadian Mexican Australian Indian African European Asian Irish Scottish Turkish Greek Dutch Swedish Norwegian Danish Finnish Brazilian Egyptian Pakistani Filipino Vietnamese Indonesian Hindi Latin Christian Christians Christianity Muslim Muslims Islam Islamic Jewish Catholic Buddhist Hindu Bible Jesus Christ Google YouTube Facebook Instagram Netflix Amazon Twitter WhatsApp Snapchat Spotify Microsoft Android Samsung PlayStation Nintendo Pokemon Minecraft Fortnite Roblox Disney Walmart Starbucks McDonald's Uber Tesla Toyota Mercedes Wikipedia Reddit iPhone iPad Christmas Halloween Thanksgiving Easter Ramadan Valentine's Shakespeare Einstein GitHub GitLab LinkedIn TikTok Pinterest Dropbox PayPal Photoshop PowerPoint Firefox Ubuntu Nvidia OpenAI ChatGPT JavaScript TypeScript WordPress Shopify Airbnb Gmail Hotmail Tumblr Telegram Kubernetes PostgreSQL MongoDB PyTorch TensorFlow Bluetooth Volkswagen Hyundai Porsche Lamborghini Ferrari Chevrolet Nissan Mitsubishi Adidas Nutella Heineken","names_follow":"in on speak speaks every until visit visited visiting"}`;
+  const WORDS_JSON = `{"english":"i see live get go would should could just please need want know think time day today tonight who why there here been not does from about because like good was were them him yes but call tell some is the you my we to and for of it this he she have with your what are that can how did will our they his her when where im dont cant its ive their each which would than then them these those only much many every very people always never again before thanks thank year month work working little great","other_languages":"que el la los las una por para con es esta estoy muy hoy del pero como gracias gusta nada hacer donde soy je elle nous vous est sont pas les des du et avec ce cette mais au aux dans qui va suis merci soir fait che di della sono gli ci mio bene oggi ich wir das der dem ist sind nicht und ein eine mit auf heute morgen wie habe ik het een niet naar dat voor hoe zijn wij gaan voce nao uma muito eu amanha jeg det ikke hvor jag och att inte en saya tidak apa yang itu ako ang nie jest sie dobro bir hai kya nahi mujhe","slang":"fuckin fuckup shithole shitshow dipshit smartass butthole notif notifs decl decls deref derefs ptr ptrs vuln vulns impl impls ctx args param params env envs repo repos config configs init async coords coord algo algos struct structs enum enums middleware frontend backend dirs regex regexes stdout stdin localhost hostname cron diff diffs linter linters refactor refactored refactoring webhook webhooks tokenizer codegen dropdown navbar tooltip tooltips walkthrough changelog plugin plugins unmute unmuted dms dm irl ngl tbh lowkey highkey sus yeet bruh tldr eli5 ootd grwm fomo wknd wknds mtg mtgs pkt pkts rcpt rcpts brkt brkts hdr hdrs tankless overbake overbakes overbaked overbaking overmix overmixed overmixing counterpush brooming inviable lordy pleco plecos qotsa otw cringey usb cpu gpu ceo diy govt sec secs amt pto eow eod coed tues weds atm ram cod stan boi gurl coz cus mofo sis collab collabs cutie kdrama cdrama okey yeh naw alr kys hru whew hehe heh glhf wth wtaf ez broo plss wdym presh poggers def deff bday bdays wya ong broski bussin sadge monkas gow gowr gtav botw totk boutta shoulda coulda woulda soz abt sesh afk goated finna vibin vibing cringy yummers sponcon oomf genz shroom shrooms butthole hella heckin pupper smol thicc wifey purty stans mutuals gyatt fanum icks babygirl unalive unalived weeb husbando lofi rager appt yayy rlly thurs aight yall hrs soo nite tonite nopal nopales scrivening scrivener timesheet timesheets onboarding offboarding signup signups trackpad chatbot chatbots fullstack roadmap roadmaps standup standups crowdsourcing fintech edtech athleisure kombucha guac matcha boba preorder preorders autofill repost reposts subreddit subreddits upvote upvotes downvote downvotes rideshare dogsitting groupchat videocall situationship haircare telehealth photoshoot photoshoots photobomb timelapse passcode passcodes geotag esports rewatch rewatched rewatching balayage dashcam jumpstart screenshare screensharing hotfix microservice microservices serverless devops gamification rebrand rebranded rebranding tmrw tmw gtg frfr idc idgaf gf bffs prolly probs defs obvs lil bcz urs mins wks appts vid vids convo convos deets perf plzz thnx yw lmfao ig fb asf tbd tbc tbt yolo periodt boujee whatcha deadass nocap dw wdyt iirc psa oc mrw tfw mfw hwk hw msgs txt txts smthn mhm eww welp 3d airbnb airpods alexa apis bing csv dns doordash evernote faqs fitbit fortnite gitlab gmail gopro gpus https hulu icloud imac imdb ios ipads iphones jquery json linkedin macbook macbooks macos minecraft mlb numpy nypd onedrive onenote photoshop pinterest powerpoints ptsd reddit rgb roblox sdk siri snapchat spotify ssd ssds ssl uae uber ufc venmo vpn vr whatsapp xbox","filtered":"fuck fucks fucked fucking fucker fuckers motherfucker motherfuckers motherfucking shit shits shitty shitting shithead bullshit bullshitting horseshit asshole assholes ass badass dumbass jackass bitch bitches bitching bitchy bastard bastards piss pissed pissing whore whores slut sluts slutty dick dicks dickhead cock cocks pussy pussies cunt cunts tits titties boob boobs porn porno pornography pornographic sex sexy sexually sexuality sexist sexism bisexual homosexual homosexuality heterosexual transsexual asexual sexting intercourse orgasm orgasms masturbate masturbating masturbation penis penises vagina vaginas vaginal vulva clitoris testicles scrotum semen sperm nipple nipples nude nudes nudity naked topless horny erotic erotica erection incest rape raped raping rapes rapist rapists molest molested pedophile pedophilia anal butt butts suck sucks sucked sucking blowjob threesome kink kinky fetish bondage dildo dildos vibrator condom condoms panties lingerie thong stripper strippers hooker hookers prostitute prostitutes prostitution escort lesbian lesbians queer transgender breasts crap crappy damned goddamn retarded","listed_off":"frome cmo efel missen mohammedans muhammadan unplease casion aircrafts thn holliday torpedos embargos funguses villify clas blessure gya halp dum wiew larg tje eles unoperational unconfortability disparingly leibnitz cxan nestin dyas","short_words":"a i am an as at be by do go he hi if in is it me my no of oh ok on or so to up us we","after_letter":"value values score scores string strings school schools group groups flash shaped shape title titles label labels friend friends drive drives sized size sizes player players stop stops motor motors file files axis type types code codes mail mails book books phone phones line lines table tables index column columns row rows node nodes field fields plane planes section sections test tests children child count counts sort sorts shirt shirts word words commerce shop shops card cards band bands bone bones force forces spot spots means rating ratings order orders series class wave waves mode modes state states point points space spaces level levels star stars team teams game games pop bomb bombs street channel channels number numbers rank ranks width height position factor factors ring rings gram grams","names":"Monday Tuesday Wednesday Thursday Friday Saturday Sunday January February April June July August September October November December America Canada Mexico Brazil Argentina Colombia Peru Chile Venezuela Cuba Jamaica England Britain Scotland Ireland Wales France Germany Spain Italy Portugal Netherlands Belgium Switzerland Austria Poland Sweden Norway Denmark Finland Iceland Greece Hungary Romania Bulgaria Croatia Serbia Ukraine Russia Israel Palestine Jordan Lebanon Syria Iraq Iran Yemen Kuwait Qatar Bahrain Oman Egypt Morocco Tunisia Algeria Libya Sudan Somalia Ethiopia Kenya Uganda Tanzania Nigeria Ghana Zimbabwe India Pakistan Bangladesh Afghanistan Nepal China Japan Korea Taiwan Vietnam Thailand Malaysia Singapore Indonesia Philippines Cambodia Australia Europe Africa Asia Antarctica London Paris Berlin Munich Madrid Barcelona Rome Milan Venice Vienna Amsterdam Brussels Dublin Edinburgh Glasgow Manchester Liverpool Birmingham Moscow Istanbul Athens Lisbon Prague Budapest Warsaw Stockholm Copenhagen Tokyo Beijing Shanghai Bangkok Mumbai Delhi Dubai Cairo Jerusalem Sydney Melbourne Toronto Vancouver Montreal Chicago Boston Houston Dallas Seattle Philadelphia Atlanta Denver Detroit Miami Orlando Minneapolis Pittsburgh Cincinnati Hollywood Brooklyn Manhattan California Florida Texas Arizona Nevada Oregon Washington Colorado Michigan Illinois Ohio Pennsylvania Massachusetts Connecticut Virginia Carolina Tennessee Kentucky Louisiana Mississippi Alabama Arkansas Oklahoma Missouri Minnesota Wisconsin Nebraska Kansas Montana Wyoming Hawaii Alaska Maryland Delaware English Spanish French German Italian Chinese Japanese Korean Portuguese Russian Arabic American British Canadian Mexican Australian Indian African European Asian Irish Scottish Turkish Greek Dutch Swedish Norwegian Danish Finnish Brazilian Egyptian Pakistani Filipino Vietnamese Indonesian Hindi Latin Christian Christians Christianity Muslim Muslims Islam Islamic Jewish Catholic Buddhist Hindu Bible Jesus Christ Google YouTube Facebook Instagram Netflix Amazon Twitter WhatsApp Snapchat Spotify Microsoft Android Samsung PlayStation Nintendo Pokemon Minecraft Fortnite Roblox Disney Walmart Starbucks McDonald's Uber Tesla Toyota Mercedes Wikipedia Reddit iPhone iPad Christmas Halloween Thanksgiving Easter Ramadan Valentine's Shakespeare Einstein GitHub GitLab LinkedIn TikTok Pinterest Dropbox PayPal Photoshop PowerPoint Firefox Ubuntu Nvidia OpenAI ChatGPT JavaScript TypeScript WordPress Shopify Airbnb Gmail Hotmail Tumblr Telegram Kubernetes PostgreSQL MongoDB PyTorch TensorFlow Bluetooth Volkswagen Hyundai Porsche Lamborghini Ferrari Chevrolet Nissan Mitsubishi Adidas Nutella Heineken","names_follow":"in on speak speaks every until visit visited visiting"}`;
   // END words table
   const LISTS = Object.fromEntries(Object.entries(JSON.parse(WORDS_JSON)).map(([k, list]) => [k, new Set(list.split(" "))]));
   const isListed = (list, w) => LISTS[list].has(w.toLowerCase());
@@ -40,6 +42,7 @@ globalThis.NitpickySpell = (() => {
     words = new Set(doc.words);
     lower = new Set(doc.words.map((w) => w.toLowerCase()));
     counts = new Map(Object.entries(doc.counts));
+    for (const w of LISTS.filtered) counts.set(w, Math.max(counts.get(w) || 0, 400));  // spell.py FILTERED_COUNT
     pairs = new Map(Object.entries(doc.pairs));
     misspellings = new Set(doc.misspellings.filter((w) => !LISTS.listed_off.has(w)));
     S = doc.settings;
@@ -78,7 +81,7 @@ globalThis.NitpickySpell = (() => {
   const count = (w) => counts.get(w) || 0;
   const inUse = (list, w) => !!USE[list] && USE[list].includes(` ${w} `);  // spell.py uses(): "slips", "used" and "starts"
   const pairCount = (p) => pairs.get(p) || 0;
-  const opensSentence = (before) => !/[\p{L}\p{N}_]/u.test(before) || /[.!?]["')\]]*\s+$/.test(before);  // spelling_edits' `start`
+  const opensSentence = (before) => !/[\p{L}\p{N}_]/u.test(before) || /[.!?]["')\]]*\s+$/.test(before) && !afterTitle(before);  // spelling_edits' `start`
   // spell.py after_title: a title, an abbreviation or an initial and its full stop, so a Capitalized word next is a name ("Dr. Failey").
   const NO_STOP = new Set("al approx capt cf cmdr col dr e.g etc fig gen gov hon i.e jr lt maj messrs mr mrs ms mx ph.d pres prof rep rev sen sgt sr st vs".split(" "));
   function afterTitle(before) {
@@ -162,7 +165,7 @@ globalThis.NitpickySpell = (() => {
     const name = capital && nearName(word, left);
     if (name) return { words: [name], sure: true };
     if (!isAlpha(word) || known(word) || word.length < 3 || !(isLower(word) || title || opens) || informal.has(word)) return null;
-    if (F.skip && on(R, "chat-words") && (chat.has(word.toLowerCase()) || /(.)\1\1$/.test(word))) return null;  // "yasss", "sooo": drawn out on purpose
+    if (F.skip && on(R, "chat-words") && (chat.has(word.toLowerCase()) || /(.)\1\1$/.test(word) && !firstLetter(word))) return null;  // "yasss", "sooo": drawn out on purpose
     // "partys", "bodys", "marryed": a y after a consonant
     for (const [end, right] of [["ys", "ies"], ["yed", "ied"]]) {
       const stem = word.slice(0, -end.length);
@@ -170,6 +173,8 @@ globalThis.NitpickySpell = (() => {
     }
     const w = word.toLowerCase();
     if (mined(w)) return { words: [sameCase(word, mined(w))], sure: true };
+    const two = word === w && runTogether(w);
+    if (two) return { words: [two], sure: true };
     left = left.toLowerCase();
     right = right.toLowerCase();
     const apostrophe = [];
@@ -184,6 +189,8 @@ globalThis.NitpickySpell = (() => {
     // SP "listed": the list's one correction
     if (SP.has("listed") && !opens && listedFix(w)) return { words: [sameCase(word, listedFix(w))], sure: true };
     if (isListed("other_languages", w) || doer(w)) return null;  // "muy" is no "may"
+    const whole = word === w && firstLetter(w);
+    if (whole) return { words: [whole], sure: true };
     if (viaChannel) {
       // SP "used": a word of its own ("submachine" is no "submarine") is left, but "wednsday" is in the writers' list too
       const settle = (c) => (SP.has("used") && c && !(!capital && isName(c.words[0])) && !misspellings.has(w) && inUse("used", w) && !spSame(word, c.words[0]) ? null : c);
@@ -337,7 +344,7 @@ globalThis.NitpickySpell = (() => {
   const CLEAR_COUNT = 2, CLEAR_LEN = 6, CLEAR_TYPED = -8, RARE_LEAD = 2.5, RIVAL_TYPED = -9;
   const FAR = -7, MADE_COUNT = 20;  // letters this far apart are a weak reason for a fix; a word is a part of another from this count
   // A capitalised word that opens a sentence is a slip and no name from this length, for a word this common, this near and this far ahead of the rest
-  const NAME = { min: 5, far: 7, len: 8, count: 20, typed: -5, lead: 4 };
+  const NAME = { min: 5, far: 7, len: 8, count: 20, typed: -5, lead: 4, plain: 7 };
   // The picker's weights beside the channel's, fitted on real slips and their corrections. plain: the reading the first plain word needs when a bolder one leads
   const RANK = { count: .53, context: .67, keep: 1.1, doubled: 2.8, consonants: 1.8, letters: 1.5, end: 1.3, sure: -1.39, first: -3, possessive: -8, plain: .8 };
   const sorted = (s) => [...s].sort().join("");
@@ -361,11 +368,28 @@ globalThis.NitpickySpell = (() => {
       + (swap || w.slice(-2) === y.slice(-2) ? RANK.end : 0) + (w[0] !== y[0] ? RANK.first : 0) + (x.endsWith("'s") ? RANK.possessive : 0);
   }
 
+  // spell.py plain_slip(): a long word that is a common one but for a letter doubled or left single ("Personaly"), or, longer still, for a vowel or two
+  // letters the other way round ("Definetely"): no name is that near.
+  function plainSlip(w, x) {
+    const single = (s) => s.replace(/(.)\1+/g, "$1"), unseen = count(w) <= Math.max(CLEAR_COUNT, count(x) / 200);  // "Watters" and "Wallington" are people
+    return (w.length >= NAME.plain && count(x) >= NAME.count && single(w) === single(x) && (unseen || w.length < x.length))
+      || (w.length >= NAME.plain + 2 && unseen && count(x) >= 5 * NAME.count && w.slice(-3) === x.slice(-3) && letters(w, x) >= RANK.consonants);
+  }
+
   // spell.py rare_use(): slips of the dictionary words in reach more than explain how often w is seen.
   function rareUse(w, found) {
     const near = [...found].filter((c) => !c.includes(" "));
+    if (!inUse("used", w) && near.some((c) => plainSlip(w, c))) return true;
     return near.length > 0 && !inUse("used", w) && !inUse("starts", w)
       && (Math.log(4) - Math.max(...near.map((c) => Math.log(100 * Math.max(count(c), 1)) + channelLogp(w, c))) < S.START_USE || noName(w, found));
+  }
+  // spell.py first_letter(): a first letter missing or typed before the word ("articularly", "sbegan"), or a third s at its end ("addresss").
+  function firstLetter(w) {
+    if (count(w) > 2 || w.length < 5 || !/^[a-z]+$/.test(w) || inUse("used", w) || inUse("terms", w)) return null;
+    if (w.endsWith("sss")) return w.length > 5 && known(w.slice(0, -1)) && count(w.slice(0, -1)) >= 20 ? w.slice(0, -1) : null;
+    const near = [...oneEdit(w)].filter((c) => !c.includes("'") && count(c) >= 50 && known(c)), x = new Set(near).size === 1 ? near[0] : "";
+    if (x && x.slice(1) === w) return count(x) >= (w.length > 5 ? 200 : 1000) ? x : null;
+    return x && x === w.slice(1) && w.length > 5 && !"aei".includes(w[0]) && count(x) >= 200 && !isListed("after_letter", x) ? x : null;
   }
   // Somebody who does it, made of a word ("commenters", "promenaders"), and no slip of "-or" or of a doubled letter ("visiter", "controler").
   function doer(w) {
@@ -547,7 +571,7 @@ globalThis.NitpickySpell = (() => {
   // risky(): the fix changes the word's first letter or 3+ letters (apostrophes and spaces aside).
   function risky(w, c) {
     const a = w.replaceAll("'", ""), b = c.replaceAll("'", "").replaceAll(" ", "").toLowerCase();
-    return a[0] !== b[0] || osaWithin(a, b, 2) > 2;
+    return (a[0] !== b[0] && !(a.length >= 5 && slipped(a, b))) || osaWithin(a, b, 2) > 2;  // "ehlpful" is "helpful": two letters swapped are no new first letter
   }
   // keepsAffix(): false when old is one unknown word made of a productive affix on a lexicon word (4+ letters) and new drops it.
   const PREFIXES = ["un", "re", "dis", "pre", "non", "mis", "over", "under", "out", "co", "anti", "de", "sub", "super", "inter"];
@@ -591,18 +615,41 @@ globalThis.NitpickySpell = (() => {
   const term = (word) => SP.has("terms") && inUse("terms", word.toLowerCase());
   // spell.py irregular() (SP "irregular"): "teached" is left to the grammar model and the table of rule "overreg", which runs last
   const irregular = (word, R) => SP.has("irregular") && on(R, "overreg") && globalThis.NitpickyRulesNew.irregularTable().has(word.toLowerCase()) && !known(word);
+  // spell.py with_small_word(): a small word and a common one run together ("lecturerof", "hisdistrict"), where the two are seen side by side and no
+  // word is a letter away: the words, or null
+  const SMALL_FIRST = "the his her their our your this that these those with from was were has have been and for are into very would could should will can not".split(" ");
+  const SMALL_LAST = "of and the for with from that was were has have are will is to in on at".split(" ");
+  function withSmallWord(w) {
+    if (w.length < 7 || count(w) > 1) return null;
+    const both = [...SMALL_FIRST.filter((p) => w.startsWith(p)).map((p) => [w.slice(p.length), `${p} ${w.slice(p.length)}`]),
+      ...SMALL_LAST.filter((p) => w.endsWith(p)).map((p) => [w.slice(0, -p.length), `${w.slice(0, -p.length)} ${p}`])];
+    const two = both.find(([rest, s]) => rest.length > 3 && count(rest) >= 100 && known(rest) && pairCount(s) >= 3);
+    return !two || lexiconNear(w, 1).some((x) => x !== w) ? null : two[1];
+  }
+  // spell.py run_together(): two common words nobody writes as one ("diningroom", "theirown"), where they often stand side by side and no usual word
+  // is a letter away ("importand" is "important"); or null
+  function runTogether(w) {
+    const small = withSmallWord(w);
+    if (small) return small;
+    if (w.length < 7 || count(w) > 3) return null;
+    const s = split(w);
+    if (!s || !s.includes(" ") || s.split(" ").some((x) => x.length < 3) || pairCount(s) < S.SPLIT_PAIR_MIN) return null;
+    return lexiconNear(w, 1).some((x) => x !== w && count(x) >= 20) ? null : s;
+  }
   // spell.py mined() (SP "mined"): the correction editors agree on for this typo, or undefined
   const mined = (word) => (SP.has("mined") ? minedFixes.get(word.toLowerCase()) : undefined);
   // spell.py own_ending(): the layer's fix is one letter from the typed word and keeps its last two letters, the model's word is further away and doesn't;
   // SP "closer": the endings don't matter
   function ownEnding(word, model, fix) {
     let [w, m, f] = [word, model, fix].map((x) => x.toLowerCase());
+    if (f.includes(" ") && f.replaceAll(" ", "") === w && m.replace(/[^a-z]/g, "") !== w) return true;  // "fastfood" is "fast food", not "fast"
     if (/ing[.,!?]*$/.test(m) && !f.endsWith("ing") && !w.slice(-3).includes("in") && oneStem(m, f)) return false;  // "without apprecciate": the sentence wants "appreciating"
     if (m !== f && (f === mined(w) || (f === listedFix(w) && !sameWord(m, f) && !oneStem(m, f)))) return true;
     m = m.replace(/[.,!?]+$/, "");
     // the letters say "down" for "donw", whatever the model's "on" makes of the sentence
     if ([w, m, f].every((x) => /^[a-z']+$/.test(x)) && m !== f && !known(w) && !sameWord(m, f) && !oneStem(m, f) && typed(w, f) - typed(w, m) >= OWN_LEAD) return true;
-    return [w, m, f].every((x) => /^[a-z]+$/.test(x)) && (SP.has("closer") || SP.has("ending") && f.slice(-2) === w.slice(-2) && m.slice(-2) !== w.slice(-2))
+    // "therrefore" is "therefore", not "there"
+    return [w, m, f].every((x) => /^[a-z]+$/.test(x)) && ((f.startsWith(m) && f.length - m.length > 2) || SP.has("closer") || SP.has("ending") && f.slice(-2) === w.slice(-2) && m.slice(-2) !== w.slice(-2))
       && osaWithin(w, f, 1) === 1 && osaWithin(w, m, 1) > 1;
   }
   function spLeave(word, R) {
@@ -616,9 +663,16 @@ globalThis.NitpickySpell = (() => {
   // spell.py sp_same(): the word's letters survive in the replacement (an apostrophe, a space or a capital: "thats" -> "That's"),
   // so only respellings are blocked. A negative's agreement fix ("dont" -> "doesn't") and a dropped plural s ("informations" -> "information")
   // are fixes too (the meaning guard plan).
+  // `w` is `x` with one vowel typed as the key beside it ("wprk": "work"): no abbreviation, if nobody writes `w`.
+  const KEYS_BY = { a: "qwsz", e: "wrsd", i: "jk", o: "klp", u: "hjy" };
+  const vowelSlip = (w, x) => {
+    if (w.length !== x.length || w.length < 4) return false;
+    const off = [...w].map((c, i) => [c, x[i]]).filter(([a, b]) => a !== b);
+    return off.length === 1 && (KEYS_BY[off[0][1]] || "").includes(off[0][0]) && !count(w) && !term(w);
+  };
   const spSame = (word, replacement) => {
     const w = word.toLowerCase().replaceAll("'", ""), next = replacement.toLowerCase().replaceAll("’", "'");
-    return next.replace(/[^a-z]/g, "").includes(w) || (w.endsWith("nt") && /n't\b/.test(next))
+    return next.replace(/[^a-z]/g, "").includes(w) || vowelSlip(w, next) || (w.endsWith("nt") && /n't\b/.test(next))
       || (w.endsWith("s") && NO_PLURAL.has(w.slice(0, -1)) && (next.match(/[a-z]+/g) || []).includes(w.slice(0, -1)));
   };
   // spell.py NO_PLURAL: nouns that take no -s, so "informations" -> "information" is a fix (not "thats" -> "that")
@@ -664,6 +718,13 @@ globalThis.NitpickySpell = (() => {
   // tagger's $KEEP probability at start in each sentence; without it no rerank happens.
   // last: the models' edits are in `taken`, so the second reading (lookAlikes) may add its own.
   // taken: the spans [start, end, replacement] of the edits made so far.
+  // A word of a lowercase hyphenated compound whose other parts are dictionary words is prose ("anti-sattelite"), unless it sits in a path or an address.
+  function inCompound(src, start, end) {
+    const a = start - src.slice(0, start).match(/[A-Za-z/-]*$/)[0].length, b = end + src.slice(end).match(/^[A-Za-z/-]*/)[0].length;
+    const all = src.slice(a, b), parts = all.split(/[/-]/);
+    return parts.length > 1 && all.split("/").length - 1 <= (end - start > 5 ? 1 : 0) && parts.every(Boolean) && all === all.toLowerCase() && parts.every((p) => p === src.slice(start, end) || known(p))
+      && !/[\p{L}\p{N}_@#/\\.:]$/u.test(src.slice(0, a)) && !/^(?:[\p{L}\p{N}_@/]|\.[\p{L}\p{N}_])/u.test(src.slice(b));
+  }
   function* walk(src, taken, doc, guard, context, rerank, R, last) {
     // "my freind's": the word is "freind"
     const found = [...src.matchAll(WORD)].map((m) => {
@@ -678,7 +739,7 @@ globalThis.NitpickySpell = (() => {
       if (code.some(([a, b]) => a <= start && start < b)) continue;
       if (F.quoted && on(R, "quoted") && start > 0 && QUOTES.includes(src[start - 1]) && QUOTES.includes(src[end])) continue;  // a mention, as in: nor "cach"
       const before = src.slice(Math.max(0, start - 1), start), after = src.slice(end, end + 2);
-      if (on(R, "identifiers") && ((before && ("@#/\\.:_-".includes(before) || isDigit(before))) || (after[0] && isDigit(after[0])) || after[0] === "_"
+      if (on(R, "identifiers") && !inCompound(src, start, end) && ((before && ("@#/\\.:_-".includes(before) || isDigit(before))) || (after[0] && isDigit(after[0])) || after[0] === "_"
           || (after[0] && "@/.-".includes(after[0]) && after[1] && isAlnum(after[1])))) continue;
       if (taken.some(([a, b]) => start < b && a < end) || !/^[\x00-\x7f]*$/.test(m[0])) continue;
       const lw = m[0].toLowerCase(), owns = src[end + 1] === "s" && !isAlnum(src[end + 2] || "");  // "my freind's"

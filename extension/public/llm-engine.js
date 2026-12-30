@@ -212,7 +212,9 @@ globalThis.NitpickyLLM = (() => {
     owners() {
       return diffGroups(this.src, this.text).map(([a, b, c, d]) => {
         const at = (near) => this.marks.find(([s, e]) => s <= d + near && c <= e + near);
-        return [a, b, (at(0) || at(Number(c === d)) || [0, 0, DEFAULT_RULE])[2]];  // a word that goes leaves a space, which may be on the mark's other side
+        // a word the table took away beside another fix ("reevrt back" -> "revert back" -> "revert"): one change, the table's
+        const gone = this.marks.find(([s, e, rule]) => rule === "phrases" && s === e && c <= s && s <= d + 1);
+        return [a, b, (gone || at(0) || at(Number(c === d)) || [0, 0, DEFAULT_RULE])[2]];  // a word that goes leaves a space, which may be on the mark's other side
       });
     }
   }
@@ -341,6 +343,7 @@ globalThis.NitpickyLLM = (() => {
     const SUBJECTS = wordSet("i you he she it we they there"), ADJECTIVE_BEFORE = wordSet("the a an my your his its our their");
     const MODALS = wordSet("will would can could shall should may might must");
     const BARE_BEFORE = wordSet("help helps helped helping let lets letting make makes made making"), NOT_PAST = wordSet("hundred sacred naked"), JOINS = wordSet("and but so then or");
+    const WISHES = wordSet("want wants need needs hope hopes wish wishes"); // still true after a past verb: "I received the wrong size and want to exchange it"
     const PAST_TIME = /\b(?:yesterday|ago|last\s+(?:night|week|weekend|month|year|summer|winter|spring|autumn|fall|time|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in\s+the\s+past|ancient|(?:at|during)\s+th(?:at|ose)\s+times?|back\s+then|in\s+those\s+days)\b/i;
     const PRESENT_TIME = /\b(?:tomorrow|next|nowadays|currently)\b/i;
     const third = (base) => /(?:^|[^aeiou])y$/.test(base) ? `${base.slice(0, -1)}ies` : base + (/(?:s|sh|ch|x|z|o)$/.test(base) ? "es" : "s");
@@ -418,7 +421,7 @@ globalThis.NitpickyLLM = (() => {
     };
     // The verb o is joined to another one ("survived and grow") and every other verb of the sentence is in the tense it moves to. Never be, have, do or a
     // modal ("We stayed, but the walls are thin").
-    const joined = (o, n, shift, before, after) => !FINITE.has(o) && !FINITE.has(n) && plain(before).slice(-3).some((w) => JOINS.has(w)) &&
+    const joined = (o, n, shift, before, after) => !FINITE.has(o) && !WISHES.has(o) && !FINITE.has(n) && plain(before).slice(-3).some((w) => JOINS.has(w)) &&
       [...new Set(tenses([], before, []) + tenses([...before, o], after, []))].join("") === shift;
     return { BE, FUTURE, PAST_TIME, PRESENT_TIME, forms, shiftOf, opened, isForm, isPast, tenses, perfects, minus, heardHave, joined };
   })();
@@ -445,7 +448,8 @@ globalThis.NitpickyLLM = (() => {
     const haves = (list) => list.filter((w) => w === "have" || w === "has").length, whole = (m) => T.perfects([...before, ...m, ...after]);
     const have = haves(b) - haves(a), perfect = whole(b) - whole(a);
     if (have < 0 && perfect < 0) return true;
-    if (have > 0 && perfect > 0 && !T.heardHave(before, a, b, after) && (T.tenses(before, a, after) || (added.length === 1 && T.isPast([...b.slice(b.indexOf(added[0]) + 1), ...after][0] ?? "")))) return true;
+    const spelled = added.some((w) => (w === "have" || w === "has") && gone.some((x) => !T.forms(x).length && similarity(w, x) >= 0.75));  // "hvae" -> "have"
+    if (have > 0 && perfect > 0 && !spelled && !T.heardHave(before, a, b, after) && (T.tenses(before, a, after) || (added.length === 1 && T.isPast([...b.slice(b.indexOf(added[0]) + 1), ...after][0] ?? "")))) return true;
     if ([...gone, ...added].every((w) => T.BE.has(w))) return false;  // a be that comes or goes: "It called football" -> "is called"
     return ["d,p", "p,d"].includes(`${T.tenses(before, a, after)},${T.tenses(before, b, after)}`);
   }
@@ -459,23 +463,25 @@ globalThis.NitpickyLLM = (() => {
     return distance(srcChars, Array.from(hyp.trim().replace(/\s+/g, " "))) > Math.max(MIN_ALLOWED, MAX_SHARE * srcChars.length);
   };
 
-  const TABLE_RULES = ["phrases", "name-capitals", "contractions-missing-apostrophe", "overreg"], RESPELLS = ["spelling", "dialect", "overreg", "phrases"];  // rules-new.js's closed tables of fixes: no word of them is the model's own idea
+  const TABLE_RULES = ["phrases", "name-capitals", "contractions-missing-apostrophe", "overreg", "dup"], RESPELLS = ["spelling", "dialect", "overreg", "phrases"];  // rules-new.js's closed tables of fixes: no word of them is the model's own idea
 
   // Span edits that pass the voice filters. An output that changes too much is dropped entirely.
   // Each carries `rule`, the rules.json id of the layer that made it: `owners` is Trace.owners() of the steps from src to hyp (none: the grammar model's).
   function suggestions(src, hyp, R, owners) {
     const out = hyp.trim(), tooMuch = changesTooMuch(src, out, R);
     if (tooMuch && !(owners || []).some((o) => o[2] === "phrases")) return [];  // only the table's own fixes stand ("explain me this")
+    // the spelling layer's "diningroom" -> "dining room" swaps nothing
+    const runApart = (old, e) => ["spelling", "spell-first"].includes(e.rule) && e.replacement.replaceAll(" ", "").toLowerCase() === old.toLowerCase();
     const ruled = (e) => ({ ...e, rule: ruleOf(owners, e.start, e.end) });
     const passes = (e) => {
-      if (tooMuch && e.rule !== "phrases") return false;
+      if ((tooMuch && e.rule !== "phrases") || globalThis.NitpickyRulesNew?.held(src, e)) return false;
       const old = src.slice(e.start, e.end);
       // A respelling ("That;s" -> "That's", "shoul dn't" -> "shouldn't") passes the formalizing and word-swap filters
       // rules "ai-words", "formal-tone", "word-swaps"
       // the meaning guard holds every edit, whatever the switches (a meaning change is never the writer's style); the spelling layer's respelling of
       // a word that isn't one is no tense
       return !(on(R, "ai-words") && addsTell(old, e.replacement)) && (TABLE_RULES.includes(e.rule) || globalThis.NitpickyRulesNew?.respelled(old, e.replacement, R)
-        || (!(on(R, "formal-tone") && formalizes(old, e.replacement)) && !(on(R, "word-swaps") && swapsWords(old, e.replacement))))
+        || (!(on(R, "formal-tone") && formalizes(old, e.replacement)) && !(on(R, "word-swaps") && swapsWords(old, e.replacement) && !runApart(old, e))))
         && (e.rule === "phrases" || keepsMeaning(src, e.start, old, e.replacement))  // the table's "duznt" is "doesn't"
         && (RESPELLS.includes(e.rule) || !movesTense(src, e.start, e.end, e.replacement));
     };
@@ -539,6 +545,7 @@ globalThis.NitpickyLLM = (() => {
     const o = plain(src.slice(start, end)).trim(), n = plain(next).trim(), before = src.slice(0, start), after = src.slice(end);
     const count = (s, re) => (s.match(re) || []).length, more = (re) => count(n, re) - count(o, re);
     if (rule === "spelling-dialect") return "dialect";
+    if (rule === "oxford-comma" || rule === "no-oxford-comma") return rule === "oxford-comma" ? "oxford" : "nooxford";
     if (!n && o && (before.toLowerCase().trimEnd().split(/\s/).pop() === o || after.toLowerCase().trimStart().split(/[^\p{L}\p{N}'’]/u)[0] === o)) return "twice";
     if (rule === "title") return "title";
     if (short === "Capitalization") {
@@ -609,6 +616,8 @@ globalThis.NitpickyLLM = (() => {
   const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
 
   const ABBREVIATION = /\b(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|e\.g|i\.e)\.[ \t]*$/;
+  // A mark that opens the next word ends no sentence: "in .NET", "the .env file", "put !important after it"
+  const MARK_BEFORE = /(?:^|\s)[.!?]$/, MARK_OPENS = /^(?:\p{Lu}{2}|[\p{Ll}\d])/u;
   // A period right against a capital ends a sentence too, even if the space is missing: "gone.I went".
   const MISSING_SPACE = /(?<=\p{Ll}[.!?])(?=\p{Lu})/u;
   // A piece of nothing but quote marks ("she says. \"") isn't a sentence: it is the end of the one before, on the same line.
@@ -629,7 +638,7 @@ globalThis.NitpickyLLM = (() => {
       const segments = [];
       for (const { segment, index } of segmenter.segment(text.slice(from, end))) {
         const last = segments[segments.length - 1];
-        if (last && ABBREVIATION.test(last.segment)) last.segment += segment; // "Mr. Smith" is one sentence, not two
+        if (last && (ABBREVIATION.test(last.segment) || (MARK_BEFORE.test(last.segment) && MARK_OPENS.test(segment)))) last.segment += segment; // "Mr. Smith" is one sentence, not two
         else segments.push({ segment, index });
       }
       for (const { segment, index } of segments) {
@@ -702,7 +711,7 @@ globalThis.NitpickyLLM = (() => {
   // The cache's key for a sentence's answer: the sentence, plus the rules it was made under (rulesHash, "" when every rule is as shipped, so
   // the key is the sentence itself) and whether the sentence follows a stop, where a rule reads it: "capitals", and "final-stop" for a sentence
   // that ends without a mark (UNENDED, grammar-engine.js noNewEnd's test).
-  const STOP_BEFORE = /[.!?]["')\]]*\s+$/;
+  const STOP_BEFORE = /[.!?]\s+$/;
   const UNENDED = /[\p{L}\p{N}_][^\p{L}\p{N}_.?!,;:\u2026]*$/u;  // everyday_flags.STOP: the text before a sentence ends with a stop
   // What the writer told the app (memory.js) as this check reads it. `sent` is what a sentence's or a stage's request carries (the dictionary
   // and the dialect: the desktop applies them, so its answer depends on them) with its hash; `full` adds the dismissals, which only the whole-text
@@ -714,7 +723,7 @@ globalThis.NitpickyLLM = (() => {
     return { M, sent: NM.wire(M, { ignored: false }), tag: NM.hash(M, { ignored: false }), full: NM.wire(M), fullTag: NM.hash(M) };
   };
   const keyOf = (sentence, R, afterStop, memTag = "") => {
-    const hash = globalThis.NitpickyRules.rulesHash(R), tag = hash + (memTag ? `+${memTag}` : "") + (afterStop && (R.capitals === true || UNENDED.test(sentence)) ? "!" : "");
+    const hash = globalThis.NitpickyRules.rulesHash(R), tag = hash + (memTag ? `+${memTag}` : "") + (afterStop && ((globalThis.NitpickyRules.on(R, "capitals") && /^["'(]?[a-z]/.test(sentence)) || UNENDED.test(sentence)) ? "!" : "");
     return tag ? `${tag}${sentence}` : sentence;
   };
   // A sentence's request: its text and the document's repeated words in it, in order, as [[word, ever capitalized]]; caps: the
@@ -1002,7 +1011,7 @@ globalThis.NitpickyLLM = (() => {
   // On while the desktop app's chosen model is its 12B (NitpickyEngine below).
   const setCareful = (on) => { api.careful = !!on; dropCareful(); careful.again = null; };
 
-  return Object.assign(api, { keyOf, check, warnOnce, setCareful, checkNow, status, starting, reset, spanEdits, wordsApart, suggestions, misspelledNegative, Trace, NULL_TRACE, ruleOf, describe, reason, diffGroups, sentencesOf, changedRanges, matchingBlocks, tells: globalThis.NITPICKY_TELLS, grammarWords: GRAMMAR_WORDS });
+  return Object.assign(api, { keyOf, check, warnOnce, setCareful, checkNow, status, starting, reset, spanEdits, wordsApart, suggestions, swapsWords, misspelledNegative, Trace, NULL_TRACE, ruleOf, describe, reason, diffGroups, sentencesOf, changedRanges, matchingBlocks, tells: globalThis.NITPICKY_TELLS, grammarWords: GRAMMAR_WORDS });
 })();
 
 // What the interface talks to: the model, while the desktop app is present (it checks with its own chosen model, whatever this browser has) or

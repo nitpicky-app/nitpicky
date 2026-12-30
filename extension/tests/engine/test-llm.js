@@ -254,6 +254,10 @@ assert.strictEqual(tools.referenceAddition(`Text.\n\nReferences\n${tools.citatio
   t.step("The cat sat on mat", "capitals");  // touches the spelling mark: it keeps its rule
   t.step("The cat sat on the mat", "missing-words");
   assert.deepStrictEqual(t.owners(), [[0, 3, "spelling"], [15, 15, "missing-words"]]);
+  const p = new Trace("Please reevrt back to me");
+  p.step("Please revert back to me", "spelling");
+  p.step("Please revert to me", "phrases");  // the table's fix took in the spelling fix
+  assert.deepStrictEqual(p.owners(), [[7, 18, "phrases"]]);
   const u = new Trace("I dont know hes here  now");
   u.edits([{ start: 2, end: 6, replacement: "don't", rule: "contractions" }, { start: 12, end: 15, replacement: "he's", rule: "contractions" }]);
   u.step("I don't know he's here now");  // the doubled space goes: nobody's rule
@@ -290,6 +294,8 @@ assert.strictEqual(tools.referenceAddition(`Text.\n\nReferences\n${tools.citatio
   const titled = "Mr. Smith went to St. Ives. Fine.";
   assert.deepStrictEqual(llm.sentencesOf(titled).map((p) => p.text), ["Mr. Smith went to St. Ives.", "Fine."], "abbreviations don't end sentences");
   for (const p of llm.sentencesOf(titled)) assert.strictEqual(titled.slice(p.start, p.start + p.text.length), p.text);
+  for (const one of ["I want to build my app in .NET MAUI.", "Put it in !important now.", "Copy the .env file."]) assert.strictEqual(llm.sentencesOf(one).length, 1, one);
+  assert.strictEqual(llm.sentencesOf("I like it .You do too.").length, 2, "a sentence with its space on the wrong side of the stop");
   assert.deepStrictEqual(llm.sentencesOf("Version 2.5 of U.S. law.").length, 1, "only a lowercase word right against a capital counts");
   // A lone quote mark after a sentence's end belongs to that sentence (cweb-tune's cut-off quotes), never to the next or to nothing
   for (const [quoted, want] of [['He said "go. "', ['He said "go. "']], ['"We left," she says. "', ['"We left," she says. "']],

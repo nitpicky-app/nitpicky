@@ -132,6 +132,9 @@ static PY_TELLS: LazyLock<Regex> = LazyLock::new(|| {
     unicode_words(&words)
 });
 static GRAMMAR_WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| GRAMMAR_LIST.split(' ').collect());
+/// A mark that opens the next word ends no sentence: "in .NET", "the .env file", "put !important after it".
+static MARK_BEFORE: LazyLock<Regex> = LazyLock::new(|| regex(&format!(r"(?:^|[{JS_SPACE_CLASS}])[.!?]$")));
+static MARK_OPENS: LazyLock<Regex> = LazyLock::new(|| regex(r"^(?:\p{Lu}{2}|[\p{Ll}\d])"));
 static ABBREVIATION: LazyLock<Regex> = LazyLock::new(|| regex(r"(?<![A-Za-z0-9_])(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|e\.g|i\.e)\.[ \t]*$"));
 // A period right against a capital ends a sentence too, even if the space is missing: "gone.I went". The JS's
 // /(?<=\p{Ll}[.!?])(?=\p{Lu})/u as the three characters around each cut (two such windows can't overlap).
@@ -379,7 +382,7 @@ fn formalizes(old: &str, next: &str, py: bool) -> bool {
 }
 
 // True if an edit brings in or takes away a word of its own, which is rewording the writer rather than fixing them.
-fn swaps_words(old: &str, next: &str) -> bool {
+pub(crate) fn swaps_words(old: &str, next: &str) -> bool {
     // A compound's hyphen joins the same words, so "pet friendly" to "pet-friendly" isn't a new word.
     let split = |s: &str| matches(&WORD, &s.to_lowercase().replace('-', " ")).map(String::from).collect::<Vec<_>>();
     let (a, b) = (split(old), split(next));
@@ -540,16 +543,18 @@ fn filtered(src: &str, out: &str, py: bool, sw: &Sw, owners: &[crate::provenance
         return Vec::new();
     }
     let rules = Rules { semi: sw.semi, split: sw.split, ..Rules::default() };
+    // the spelling layer's "diningroom" -> "dining room" swaps nothing
+    let run_apart = |e: &Suggestion, old: &str| matches!(e.rule.as_deref(), Some("spelling" | "spell-first")) && e.replacement.replace(' ', "").eq_ignore_ascii_case(old);
     let ruled = |e: Suggestion| Suggestion { rule: Some(crate::provenance::rule_of(owners, e.start, e.end).to_string()), ..e };
     let passes = |e: &Suggestion| {
-            if too_much && e.rule.as_deref() != Some("phrases") {
+            if too_much && e.rule.as_deref() != Some("phrases") || crate::rules_new::held(src, e.start, e.end, &e.replacement) {
                 return false;
             }
             let old = slice(src, e.start, e.end);
             // A respelling of a mangled word ("That;s" -> "That's") is no formalizing or swap (rules_new::respelled)
             !(sw.ai_words && adds_tell(&old, &e.replacement, py))
-                && (matches!(e.rule.as_deref(), Some("phrases" | "name-capitals" | "contractions-missing-apostrophe" | "overreg")) // rules_new's closed tables of fixes: no word of them is the model's own idea
-                    || respelled(&rules, &old, &e.replacement) || (!(sw.formal_tone && formalizes(&old, &e.replacement, py)) && !(sw.word_swaps && swaps_words(&old, &e.replacement))))
+                && (matches!(e.rule.as_deref(), Some("phrases" | "name-capitals" | "contractions-missing-apostrophe" | "overreg" | "dup")) // rules_new's closed tables of fixes: no word of them is the model's own idea
+                    || respelled(&rules, &old, &e.replacement) || (!(sw.formal_tone && formalizes(&old, &e.replacement, py)) && !(sw.word_swaps && swaps_words(&old, &e.replacement) && !run_apart(e, &old))))
                 // the meaning guard holds every edit, whatever the switches (a meaning change is never the writer's style)
                 && (e.rule.as_deref() == Some("phrases") || keeps_meaning(src, e.start, &old, &e.replacement)) // the table's "duznt" is "doesn't"
                 && (matches!(e.rule.as_deref(), Some("spelling" | "dialect" | "overreg" | "phrases")) // they only respell a word: no tense ("rendere" -> "rendered", "teached" -> "taught")
@@ -742,6 +747,8 @@ fn explain(src: &str, start: usize, end: usize, next: &str, short: &str, rule: O
     let count = |s: &str, c: char| s.matches(c).count();
     match rule {
         Some("spelling-dialect") => return Some("dialect"),
+        Some("oxford-comma") => return Some("oxford"),
+        Some("no-oxford-comma") => return Some("nooxford"),
         Some("title") => return Some("title"),
         _ => {}
     }
@@ -872,7 +879,8 @@ pub fn sentences_of(text: &str, breaks: &[usize]) -> Vec<Part> {
             index += block[byte..b].chars().count();
             byte = b;
             match segments.last_mut() {
-                Some(last) if ABBREVIATION.is_match(&last.0).unwrap_or(false) => last.0 += segment, // "Mr. Smith" is one sentence
+                Some(last) if ABBREVIATION.is_match(&last.0).unwrap_or(false) // "Mr. Smith" is one sentence
+                    || MARK_BEFORE.is_match(&last.0).unwrap_or(false) && MARK_OPENS.is_match(segment).unwrap_or(false) => last.0 += segment,
                 _ => segments.push((segment.to_string(), index)),
             }
         }
@@ -1072,6 +1080,10 @@ mod tests {
         assert!(cut("\"", &[]).is_empty());
         assert_eq!(cut("Hi. \"", &[4]), one("Hi."));
         assert_eq!(cut("Caf\u{E9} \u{1F600} na\u{EF}ve. \"", &[]), one("Caf\u{E9} \u{1F600} na\u{EF}ve. \""));
+        for one in ["I want to build my app in .NET MAUI.", "Put it in !important now.", "Copy the .env file."] {
+            assert_eq!(cut(one, &[]).len(), 1, "{one}");
+        }
+        assert_eq!(cut("I like it .You do too.", &[]).len(), 2);
     }
 
     #[test]
