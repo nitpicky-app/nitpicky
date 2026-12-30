@@ -26,7 +26,7 @@
   if (sessionStorage.getItem("popup-test-phase") === "dialect") Object.defineProperty(navigator, "language", { value: "en-GB", configurable: true });
   const store = { engine: phase === "none" || deskPhase ? "none" : "tagger", grammarVariant: "standard", ...(phase === "oldtab" ? { popupTab: "general" } : {}), ...(phase === "careful" ? { desktopCareful: true } : {}),
     ...(phase === "keys" ? { neverBoxes: [{ site: "example.com", kind: "id", value: "plain" }, { site: "example.com", kind: "path", value: "body > div > textarea:nth-child(2)", unstable: true }] } : {}),
-    ...(phase === "rules" ? { rules: { "removed-long-ago": false, "lower-guard": false, capitals: true } } : {}),
+    ...(phase === "rules" ? { rules: { "removed-long-ago": false, "lower-guard": false, "oxford-comma": true } } : {}),
     ...(phase === "feedback" ? { sentReports: [{ sentence: "I seen [number] dogs.", original: "seen", suggestion: "saw", outcome: "accepted", rule: "verb-form", model: "standard", source: "extension", version: "0.2.0", at: 9 }, { sentence: "Their is a cat.", original: "Their is", suggestion: "There is", outcome: "rejected", model: "light", source: "extension", version: "0.2.0", at: 9 }] } : {}),
     ...(phase === "memory" ? { dictionary: ["alpha", "kubernetes", "zed"], ignored: [{ key: "a".repeat(40), original: "their is", replacement: "there is", context: "but their is a problem.", at: 5 }, { key: "b".repeat(40), original: "teh", replacement: "the", context: "saw teh cat on", at: 6 }] } : {}) };
   let reviewReply = { opened: true }, sentReview = null, closed = false;
@@ -173,11 +173,11 @@
       }
       check("each row has its toggle, name, description and example (before to after, or leaves alone)", !bad.length, bad.slice(0, 5).join("; "));
       const shown = (id) => row(id).querySelector("input.switch").checked, dots = () => rows().filter((r) => r.querySelector(".dot")).map((r) => r.dataset.id).join();
-      check("a stored override shows in its toggle (lower-guard off, capitals on); the others are as shipped", !shown("lower-guard") && shown("capitals") && shown("cap1") && !!catalog.length, `${shown("lower-guard")} ${shown("capitals")}`);
-      check("a rule changed from its default shows the dot, and only those", dots() === "capitals,lower-guard", dots());
+      check("a stored override shows in its toggle (lower-guard off, oxford-comma on); the others are as shipped", !shown("lower-guard") && shown("oxford-comma") && shown("cap1") && !!catalog.length, `${shown("lower-guard")} ${shown("oxford-comma")}`);
+      check("a rule changed from its default shows the dot, and only those", dots() === "oxford-comma,lower-guard", dots());
       check("an override for a rule that no longer exists is not shown, and causes no error", !document.querySelector('[data-id="removed-long-ago"]') && !text(document.body).includes("removed-long-ago"));
       check("a voice rule that is off shows what will now change", text(row("lower-guard").querySelector(".off-note")) === catalog.find((r) => r.id === "lower-guard").off_note, text(row("lower-guard").querySelector(".off-note")));
-      check("and one that is on shows no such line", !row("final-stop").querySelector(".off-note") && !row("capitals").querySelector(".off-note"));
+      check("and one that is on shows no such line", !row("final-stop").querySelector(".off-note") && !row("oxford-comma").querySelector(".off-note"));
       check("a rule with a tip shows it", text(row("cap1").querySelector(".tip")) === catalog.find((r) => r.id === "cap1").tip && !row("spelling").querySelector(".tip"));
       const desk = catalog.filter((r) => !r.apps.includes("browser")).map((r) => r.id);
       check("rules only the desktop app has say so, and their toggles are off limits", desk.length === 2 && desk.every((id) => text(row(id).querySelector(".desk-only")) === "Desktop app only" && row(id).querySelector("input.switch").disabled)
@@ -188,8 +188,8 @@
       row("cap1").querySelector("input.switch").click(); await tick();
       check("a toggle saves the override, with the dot", store.rules.cap1 === false && !!row("cap1").querySelector(".dot"), JSON.stringify(store.rules));
       check("and the save drops the stored id that no longer exists", !("removed-long-ago" in store.rules), JSON.stringify(store.rules));
-      row("capitals").querySelector("input.switch").click(); await tick();
-      check("putting a rule back to its default removes its override and its dot", !("capitals" in store.rules) && !row("capitals").querySelector(".dot"), JSON.stringify(store.rules));
+      row("oxford-comma").querySelector("input.switch").click(); await tick();
+      check("putting a rule back to its default removes its override and its dot", !("oxford-comma" in store.rules) && !row("oxford-comma").querySelector(".dot"), JSON.stringify(store.rules));
       row("dup").querySelector("input.switch").click(); await tick();
       more().click(); await tick();
       check("Show fewer goes back to the short list, and keeps a changed rule in view", text(more()).startsWith("Show all") && rows().length === 20 && !!row("dup"), rows().map((r) => r.dataset.id).join());
